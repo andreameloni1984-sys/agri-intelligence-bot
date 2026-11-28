@@ -87,3 +87,28 @@ class OutcomeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ObservationTests(unittest.TestCase):
+    def test_bitcoin_follows_gold_on_macro_releases_only(self):
+        from oracle.analysis import observations
+        macro = SimpleNamespace(directions={"Gold": "SHORT", "Platinum": "SHORT"})
+        self.assertEqual(observations("cpi", macro), {"Bitcoin": "SHORT"})
+        self.assertEqual(observations("eia", SimpleNamespace(directions={"WTI": "LONG"})), {})
+        self.assertEqual(observations("nfp", SimpleNamespace(directions={"Gold": "NON DETERMINABILE"})), {})
+
+    def test_message_marks_bitcoin_as_observation(self):
+        event = {"event": "Consumer Price Index", "date_utc": "2026-12-10T13:30:00+00:00"}
+        analysis = SimpleNamespace(directions={"Gold": "SHORT", "Platinum": "SHORT"}, reason="test")
+        text = format_message(event, analysis, "x", observed={"Bitcoin": "SHORT"})
+        self.assertIn("🪙 BITCOIN — ⬇️ probabile ribasso (in osservazione", text)
+
+    def test_journal_keeps_bitcoin_apart(self):
+        from datetime import datetime, timezone
+        from oracle.journal import stats
+        entry = {"event_time": "2026-11-19T13:30:00+00:00", "published": {
+            "directions": {"Gold": "LONG"}, "delivery": "delivered", "delay_s": 30,
+            "evaluation": {"Gold": {"outcome": "ERRATA"}, "Bitcoin": {"outcome": "CORRETTA"}}}}
+        s = stats([entry], datetime(2026, 11, 20, tzinfo=timezone.utc))
+        self.assertEqual((s["dopo_dato"]["errate"], s["dopo_dato"]["corrette"]), (1, 0))
+        self.assertEqual(s["bitcoin_in_osservazione"]["corrette"], 1)

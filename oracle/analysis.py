@@ -140,3 +140,16 @@ def _interpret(kind, release, context, preliminary):
     if not surprise:
         return _unknown(assets, "Dato sul lavoro in linea con il consenso o consenso indisponibile.")
     return Analysis({assets[0]: _direction(-surprise), assets[1]: _direction(surprise)}, reason)
+
+
+# Bitcoin in osservazione: dal 2022 reagisce ai dati USA soprattutto attraverso i tassi, come l'oro
+# (inflazione più alta o Fed più dura → tassi su → oro e Bitcoin giù). Non è un segnale: il registro
+# misura dopo 60 minuti se l'ipotesi era giusta, per decidere fra qualche mese se usarla.
+OBSERVED = ("Bitcoin",)
+
+
+def observations(kind, analysis):
+    gold = analysis.directions.get("Gold")
+    if kind in MACRO_ASSETS and gold in {"LONG", "SHORT"}:
+        return {"Bitcoin": gold}
+    return {}

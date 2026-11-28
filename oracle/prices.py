@@ -10,7 +10,7 @@ import logging
 from . import net
 
 SYMBOLS = {"Gold": "GC=F", "Copper": "HG=F", "Platinum": "PL=F", "WTI": "CL=F", "Brent": "BZ=F",
-           "Wheat": "ZW=F", "Corn": "ZC=F", "Soybeans": "ZS=F"}
+           "Wheat": "ZW=F", "Corn": "ZC=F", "Soybeans": "ZS=F", "Bitcoin": "BTC-USD"}
 HORIZONS = (5, 15, 30, 60)
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 

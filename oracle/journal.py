@@ -3,12 +3,15 @@ from datetime import datetime, timezone
 import json
 
 from . import storage
+from .analysis import OBSERVED
 from .main import POST_WINDOW
 
 
-def _calls(entries, phase):
+def _calls(entries, phase, only=None):
+    """only=None: segnali veri (esclusi gli strumenti in osservazione); only="Bitcoin": solo quello."""
     rows = [row for entry in entries
-            for row in entry.get(phase, {}).get("evaluation", {}).values() if isinstance(row, dict)]
+            for asset, row in entry.get(phase, {}).get("evaluation", {}).items()
+            if isinstance(row, dict) and ((asset == only) if only else asset not in OBSERVED)]
     outcomes = [row["outcome"] for row in rows]
     correct, wrong = outcomes.count("CORRETTA"), outcomes.count("ERRATA")
     trades = [row["tp_sl"] for row in rows if row.get("tp_sl")]
@@ -45,6 +48,7 @@ def stats(entries, now=None):
         "ritardo_medio_notifica_s": round(sum(delays) / len(delays), 1) if delays else None,
         "dopo_dato": _calls(closed, "published"),
         "previsione_preliminare": _calls(closed, "preliminary"),
+        "bitcoin_in_osservazione": _calls(closed, "published", only="Bitcoin"),
     }
 
 

@@ -24,6 +24,7 @@ from .calendar import fetch_economic_calendar
 from .models import EVENTS, Context, Release, event_kind
 from .news import fetch_context
 from .levels import plan as plan_levels
+from .analysis import OBSERVED, observations
 from .notify import format_message, send_telegram
 from .prices import HORIZONS, evaluate
 from .releases import fetch_release
@@ -111,7 +112,8 @@ def _process(event, stamp, now, dry_run):
     source = " | ".join(dict.fromkeys([event["url"], *context.urls])) if preliminary else release.url
     payload = {"release": asdict(release), "context": asdict(context), "analysis": asdict(analysis)}
     levels = plan_levels(analysis.directions) if not dry_run else {}
-    message = format_message(event, analysis, source, preliminary, levels=levels)
+    observed = observations(kind, analysis)
+    message = format_message(event, analysis, source, preliminary, levels=levels, observed=observed)
     delivery = _deliver(event, phase, message, payload, now, dry_run)
     logging.info("[EVENT] id=%s phase=%s directions=%s telegram=%s", event_id, phase,
                  json.dumps(analysis.directions, sort_keys=True), delivery)
@@ -120,7 +122,7 @@ def _process(event, stamp, now, dry_run):
     storage.save(done_key, True)
     storage.journal_update(event_id, event["date_utc"], **{phase: {
         "sent_at": now.isoformat(), "delivery": delivery, "delay_s": round((now - stamp).total_seconds()),
-        "directions": analysis.directions, "reason": analysis.reason, "source": source, "levels": levels,
+        "directions": analysis.directions, "reason": analysis.reason, "source": source, "levels": levels, "observed": observed,
         "data": {"actual": release.actual, "previous": {**context.previous, **release.previous},
                  "revised": release.revised, "consensus": context.consensus,
                  "scenario": context.scenario, "scenario_source": context.scenario_source},
@@ -141,10 +143,12 @@ def _evaluate_prices(now):
             if now < sent + PRICE_DELAY:
                 next_due = min(filter(None, (next_due, sent + PRICE_DELAY)))
                 continue
-            evaluation = (evaluate(item["directions"], sent, item.get("levels")) if now - sent < PRICE_EXPIRY
+            evaluation = (evaluate({**item["directions"], **item.get("observed", {})}, sent, item.get("levels"))
+                          if now - sent < PRICE_EXPIRY
                           else {"error": "prezzi a 1 minuto non più disponibili"})
+            # Gli strumenti in osservazione (Bitcoin) non fanno ritardare la registrazione dei segnali veri.
             missing = any(isinstance(row, dict) and row.get("outcome") == "PREZZI MANCANTI"
-                          for row in evaluation.values())
+                          for asset, row in evaluation.items() if asset not in OBSERVED)
             if missing and now - sent < PRICE_RETRY_LIMIT:
                 logging.info("[JOURNAL] id=%s phase=%s prezzi ancora mancanti: riprovo", entry["event_id"], phase)
                 next_due = min(filter(None, (next_due, now + PRICE_RETRY)))

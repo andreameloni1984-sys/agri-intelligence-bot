@@ -126,8 +126,11 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(claims["data"]["revised"], {"claims": 202000})
         for entry in (eia, claims):
             for asset, row in entry["evaluation"].items():
+                if asset == "Bitcoin":   # in osservazione: i prezzi del replay non lo coprono
+                    continue
                 self.assertEqual(set(row["prices"]), {"signal", "5m", "15m", "30m", "60m"})
                 self.assertIn(row["outcome"], {"CORRETTA", "ERRATA", "INCERTA"})
+        self.assertEqual(claims["observed"], {"Bitcoin": "LONG"})
         # Real market path: gold fell after the claims release, so the LONG call is wrong.
         self.assertEqual(claims["evaluation"]["Gold"]["outcome"], "ERRATA")
 
