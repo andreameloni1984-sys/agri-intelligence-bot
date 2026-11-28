@@ -12,7 +12,7 @@ ROME = ZoneInfo("Europe/Rome")
 MEDALS = ("🥇", "🥈")
 
 
-def format_message(event, analysis, source, preliminary=False, test=False, levels=None):
+def format_message(event, analysis, source, preliminary=False, test=False, levels=None, observed=None):
     """Plain message; PREVISIONE (before the release) vs DATO PUBBLICATO (official figure)."""
     stamp = datetime.fromisoformat(event["date_utc"]).astimezone(ROME)
     status = ("PREVISIONE — dato non ancora pubblicato" if preliminary
@@ -25,6 +25,9 @@ def format_message(event, analysis, source, preliminary=False, test=False, level
             lines += level_lines(asset, direction, levels[asset])
     if levels:
         lines.append(f"⏱️ Se dopo {MAX_MINUTES} minuti non ha toccato né stop né take profit, chiudi la posizione.")
+    for asset, direction in (observed or {}).items():
+        arrow = "⬆️ probabile rialzo" if direction == "LONG" else "⬇️ probabile ribasso"
+        lines.append(f"🪙 {asset.upper()} — {arrow} (in osservazione: non è un segnale, il bot misura se ci prende)")
     return "\n".join([
         ("🧪 TEST — " if test else "") + "🔴 STELLA ROSSA",
         "",
