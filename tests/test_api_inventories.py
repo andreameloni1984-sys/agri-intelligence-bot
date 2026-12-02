@@ -158,3 +158,20 @@ class RunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EiaPreviewTests(unittest.TestCase):
+    def test_api_figure_becomes_eia_preview_estimate(self):
+        from oracle import news
+        from oracle.models import Context
+        rows = json.loads(text("forexfactory_week_2026-11-16.json"))
+        release = datetime(2026, 11, 17, 21, 30, tzinfo=timezone.utc)
+        eia = datetime(2026, 11, 18, 15, 30, tzinfo=timezone.utc)
+        items = [item("U.S. crude stockpiles fell 1.2M barrels last week, API says", release + timedelta(minutes=30))]
+        ctx = Context()
+        news.api_estimate(ctx, eia - timedelta(minutes=30), eia, items=items, rows=rows)
+        self.assertEqual(ctx.scenario, {"crude_mb": -1.2})
+        self.assertIn("API", ctx.scenario_source)
+        empty = Context()
+        news.api_estimate(empty, eia - timedelta(minutes=30), eia, items=[], rows=rows)
+        self.assertEqual(empty.scenario, {})

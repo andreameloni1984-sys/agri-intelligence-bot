@@ -63,6 +63,25 @@ def parse_context(payload, event, now):
     return context
 
 
+def api_estimate(context, now, stamp, items=None, rows=None):
+    """Anteprima EIA: usa il dato API del martedì sera (sondaggio privato) come stima indipendente."""
+    from . import api_inventories as api
+    try:
+        rows = forexfactory_week(now) if rows is None else rows
+        release = api.release_time(rows, now)
+        if not (release < stamp and stamp - release <= timedelta(days=2)):
+            return
+        found = api.find_figure(api.fetch_items() if items is None else items, release)
+    except Exception as exc:
+        logging.info("Stima API per EIA: %s", type(exc).__name__)
+        return
+    if found:
+        value, item = found
+        context.scenario = {"crude_mb": value}
+        context.scenario_source = f"API (sondaggio del martedì, {item.get('publisher') or 'notizia'})"
+        context.urls.append(api.NEWS_URL.split("?")[0])
+
+
 def fetch_context(event, now):
     kind = event_kind(event["event"])
     stamp = datetime.fromisoformat(event["date_utc"])
@@ -77,6 +96,8 @@ def fetch_context(event, now):
     context.consensus = {**market.consensus, **context.consensus}
     context.previous = {**market.previous, **context.previous}
     context.urls += market.urls
+    if not context.scenario and now < stamp and kind == "eia":
+        api_estimate(context, now, stamp)
     if not context.scenario and now < stamp:
         estimate = nowcast_context(event)
         context.scenario, context.scenario_source = estimate.scenario, estimate.scenario_source
