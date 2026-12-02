@@ -60,8 +60,11 @@ class RunTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.patch = patch("oracle.storage.DB_PATH", os.path.join(self.tmp.name, "t.sqlite3"))
         self.patch.start()
+        self.no_levels = patch("oracle.api_inventories.plan_levels", return_value={})
+        self.no_levels.start()
 
     def tearDown(self):
+        self.no_levels.stop()
         self.patch.stop()
         self.tmp.cleanup()
 
@@ -127,6 +130,24 @@ class RunTests(unittest.TestCase):
                  item("U.S. crude stockpiles rose 5.3M barrels last week, API says", self.release + timedelta(minutes=40))]
         message = api.run(self.release + timedelta(minutes=50), self.rows, items, send=lambda m: "delivered")
         self.assertIn("+5.3 milioni", message)
+
+    def test_levels_under_wti_and_brent(self):
+        lv = {"stop_dist": 1.2, "target_dist": 2.4, "price": 83.6, "risk_eur": 4.0, "gain_eur": 8.0,
+              "units": 3.6, "notional_eur": 275.0, "margin_eur": 27.5, "risk_pct": 2}
+        items = [item("US oil inventories reportedly down 3M barrels", self.release + timedelta(minutes=20))]
+        with patch("oracle.api_inventories.plan_levels", return_value={"WTI": lv, "Brent": lv}) as p:
+            message = api.run(self.release + timedelta(minutes=30), self.rows, items, send=lambda m: "delivered")
+        p.assert_called_once_with({"WTI": "LONG", "Brent": "LONG"})
+        self.assertIn("🥇 WTI — ⬆️ LONG\n   🛑 Stop loss: 1,20 $ sotto il tuo prezzo di entrata", message)
+        self.assertIn("🥈 BRENT — ⬆️ LONG\n   🛑 Stop loss", message)
+        self.assertIn("Chiudi al più tardi dopo il dato ufficiale EIA", message)
+
+    def test_direction_of(self):
+        self.assertEqual(api.direction_of(-1.2, 1.0), "LONG")
+        self.assertEqual(api.direction_of(3.0, 0.4), "SHORT")
+        self.assertIsNone(api.direction_of(1.0, 0.4))
+        self.assertEqual(api.direction_of(-1, 0.5, exact=False), "LONG")
+        self.assertIsNone(api.direction_of(-1, -0.5, exact=False))
 
     def test_failed_delivery_retries(self):
         items = [item("U.S. crude stockpiles rose 5.3M barrels last week, API says", self.release + timedelta(minutes=20))]
