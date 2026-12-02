@@ -160,6 +160,19 @@ def _evaluate_prices(now):
     return next_due
 
 
+def _weekly_report(now, dry_run):
+    from . import weekly
+    is_due, week_id = weekly.due(now, storage.load("weekly_report_week"))
+    if not is_due:
+        return
+    text = weekly.message(storage.journal_entries(), now)
+    if dry_run:
+        print(text)
+        return
+    if send_telegram(text) in ("delivered", "rejected", "unknown"):
+        storage.save("weekly_report_week", week_id)
+
+
 def main(now=None, dry_run=False):
     now = now or datetime.now(timezone.utc)
     events, next_check = _calendar(now)
@@ -188,6 +201,10 @@ def main(now=None, dry_run=False):
         price_due = None
     if price_due:
         next_check = min(next_check, price_due)
+    try:
+        _weekly_report(now, dry_run)
+    except Exception:
+        logging.exception("[WEEKLY] report error")
     logging.info("[DONE] calendar_events=%d active_windows=%d next_check=%s",
                  len(events), active, next_check.isoformat())
     return max(1, (next_check - now).total_seconds())
