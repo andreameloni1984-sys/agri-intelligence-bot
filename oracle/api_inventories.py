@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 from . import net, storage
 from .consensus import forexfactory_week, parse_ff_value
+from .levels import plan as plan_levels
 from .notify import send_telegram
 
 NEW_YORK = ZoneInfo("America/New_York")
@@ -197,7 +198,37 @@ def _direction_lines(direction, forecast, previous):
     return lines + ["➡️ Stesso verso delle attese ma senza cifra non si sa se è più o meno: nessuna direzione"]
 
 
-def format_message(value, forecast, previous, item, release, eia_time, exact=True):
+def direction_of(value, forecast, exact=True):
+    """"LONG"/"SHORT" per WTI e Brent, oppure None (stessa logica del messaggio)."""
+    if forecast is None:
+        return None
+    if exact:
+        surprise = value - forecast
+        return "LONG" if surprise <= -THRESHOLD_MB else "SHORT" if surprise >= THRESHOLD_MB else None
+    if value > 0 and forecast <= 0:
+        return "SHORT"
+    if value < 0 and forecast >= 0:
+        return "LONG"
+    return None
+
+
+def _with_levels(lines, levels):
+    """Stop, take profit ed euro sotto le righe WTI e BRENT (come gli altri segnali di Stella)."""
+    from .levels import lines as level_lines
+    out = []
+    for line in lines:
+        out.append(line)
+        for asset, tag in (("WTI", "🥇 WTI — "), ("Brent", "🥈 BRENT — ")):
+            if line.startswith(tag) and asset in levels:
+                direction = "LONG" if "LONG" in line else "SHORT"
+                out += level_lines(asset, direction, levels[asset])
+    if levels:
+        out.append("⏱️ Chiudi al più tardi dopo il dato ufficiale EIA: se lo conferma puoi lasciar correre "
+                   "fino al take profit, se lo smentisce esci.")
+    return out
+
+
+def format_message(value, forecast, previous, item, release, eia_time, exact=True, levels=None):
     lines = ["🔴 STELLA ROSSA — SCORTE API (anticipo del dato EIA)", ""]
     if not exact:
         lines += _direction_lines(value, forecast, previous)
@@ -218,6 +249,7 @@ def format_message(value, forecast, previous, item, release, eia_time, exact=Tru
     else:
         lines += [f"🛢️ API: scorte di greggio USA {_mb(value)}", "",
                   "⚪ Previsione EIA non disponibile: nessuna direzione"]
+    lines = _with_levels(lines, levels or {})
     lines.append("")
     if eia_time:
         lines.append(f"🕒 Dato ufficiale EIA: {eia_time.astimezone(ROME):%A %d/%m %H:%M} Italia".replace(
@@ -252,14 +284,21 @@ def run(now=None, rows=None, items=None, send=send_telegram, dry_run=False):
         return None
     value, item = found
     eia_time, forecast, previous = eia_forecast(rows, release)
-    message = format_message(value, forecast, previous, item, release, eia_time, exact)
+    direction = direction_of(value, forecast, exact)
+    levels = {}
+    if direction and not dry_run:
+        try:
+            levels = plan_levels({"WTI": direction, "Brent": direction})
+        except Exception as exc:  # prezzi non disponibili: il segnale parte comunque, senza livelli
+            logging.warning("[API] levels error=%s", type(exc).__name__)
+    message = format_message(value, forecast, previous, item, release, eia_time, exact, levels)
     if dry_run:
         print(message)
         return message
     delivery = send(message)
     logging.info("[API] value=%s forecast=%s delivery=%s", value, forecast, delivery)
     if delivery in ("delivered", "rejected", "unknown"):
-        sent[key] = {"value": value, "exact": exact, "forecast": forecast, "at": now.isoformat(), "delivery": delivery}
+        sent[key] = {"value": value, "exact": exact, "forecast": forecast, "direction": direction, "levels": levels, "at": now.isoformat(), "delivery": delivery}
         storage.save("api_inventories", dict(sorted(sent.items())[-30:]))
     return message
 

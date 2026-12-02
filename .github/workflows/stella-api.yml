@@ -25,6 +25,9 @@ jobs:
       DB_PATH: data/api.sqlite3
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      # Euro amounts in the messages: account size (default 200) and % risked per signal (default 2).
+      ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE }}
+      RISK_PCT: ${{ vars.RISK_PCT }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
