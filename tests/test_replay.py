@@ -109,7 +109,7 @@ class ReplayTests(unittest.TestCase):
         messages = [call.args[0] for call in self.telegram.call_args_list]
         self.assertEqual(len(messages), 4)
         self.assertIn("📅 Evento: Richieste di disoccupazione USA", messages[3])
-        self.assertIn("🥇 GOLD — LONG\n🥈 COPPER — SHORT", messages[3])
+        self.assertIn("🥇 GOLD — LONG\n🪙 BITCOIN", messages[3])
         self.assertIn("Richieste 203.000 contro consenso 198.000", messages[3])
         self.assertIn("🔗 Fonte: https://www.dol.gov/ui/data.pdf", messages[3])
         self.assertTrue(all(message.rstrip().endswith("PAPER ONLY") for message in messages))
@@ -138,7 +138,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(summary["eventi_conclusi"], 2)
         self.assertEqual(summary["copertura_dato_pubblicato_pct"], 100.0)
         self.assertEqual(summary["ritardo_medio_notifica_s"], 30.0)
-        self.assertEqual(summary["dopo_dato"]["valutate"], 4)
+        self.assertEqual(summary["dopo_dato"]["valutate"], 3)   # WTI, Brent, oro (rame tolto)
 
     def test_unavailable_source_produces_no_invented_result(self):
         with patch("oracle.net.get", side_effect=requests.ConnectionError("down")):

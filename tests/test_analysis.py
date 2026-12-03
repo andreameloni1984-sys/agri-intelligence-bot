@@ -25,7 +25,7 @@ class EconomicAnalysisTests(unittest.TestCase):
     def test_rate_and_growth_channels_point_in_opposite_directions_for_jobs(self):
         result = interpret("nfp", Release({"payrolls": 172000}, "https://bls.gov"),
                            Context(consensus={"payrolls": 130000}))
-        self.assertEqual(result.directions, {"Gold": "SHORT", "Copper": "LONG"})
+        self.assertEqual(result.directions, {"Gold": "SHORT"})
 
     def test_payroll_revision_can_cancel_surprise(self):
         release = Release({"payrolls": 172000}, "https://bls.gov", {"payrolls": 180000}, {"payrolls": 130000})
@@ -35,7 +35,7 @@ class EconomicAnalysisTests(unittest.TestCase):
     def test_cpi_selects_metals_by_inflation_channel(self):
         release = Release({"headline_mom_pct": 0.5, "core_mom_pct": 0.2}, "https://bls.gov")
         result = interpret("cpi", release, Context(consensus={"headline_mom_pct": 0.3}))
-        self.assertEqual(result.directions, {"Gold": "SHORT", "Copper": "SHORT"})
+        self.assertEqual(result.directions, {"Gold": "SHORT"})
         result = interpret("cpi", release, Context(consensus={"core_mom_pct": 0.1}))
         self.assertEqual(result.directions, {"Gold": "SHORT", "Platinum": "SHORT"})
 
@@ -77,12 +77,12 @@ class EconomicAnalysisTests(unittest.TestCase):
 
     def test_preliminary_without_estimate_is_not_a_direction(self):
         result = interpret("claims", Release({}, "u"), Context(consensus={"claims": 198000}), preliminary=True)
-        self.assertEqual(result.directions, {"Gold": UNKNOWN, "Copper": UNKNOWN})
+        self.assertEqual(result.directions, {"Gold": UNKNOWN})
         self.assertIn("Previsione non disponibile", result.reason)
 
     def test_any_nonzero_surprise_counts_without_minimum_threshold(self):
         result = interpret("claims", Release({"claims": 198001}, "u"), Context(consensus={"claims": 198000}))
-        self.assertEqual(result.directions, {"Gold": "LONG", "Copper": "SHORT"})
+        self.assertEqual(result.directions, {"Gold": "LONG"})
 
 
 class OutcomeTests(unittest.TestCase):
