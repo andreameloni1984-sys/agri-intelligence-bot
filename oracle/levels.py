@@ -4,8 +4,8 @@
 * Take profit: twice the stop distance (risk 1 to gain 2).
 * Exit after 60 minutes anyway: the signal measures the reaction to the release.
 
-The bot's prices are 10-15 minutes late and move fast after a release, so the message
-gives DISTANCES from the price the user actually enters at, not fixed levels.
+The message gives ready-to-copy prices computed from the bot's last price, plus the
+distances for whoever enters at a different price (the bot's quotes can be a few minutes late).
 Euro amounts: ACCOUNT_SIZE (default 200 EUR) and RISK_PCT (default 2%) per signal.
 """
 from datetime import timedelta
@@ -109,16 +109,30 @@ def _dist(asset, x):
     return f"{_it(x, 3 if x < 1 else 2)} $"
 
 
+def _price(asset, x):
+    if asset in CENTS:
+        return f"{_it(x, 1)} centesimi"
+    return f"{_it(x, 3 if x < 20 else 2)} $"
+
+
 def lines(asset, direction, level):
+    """Prezzi pronti da copiare: entrata, stop e take profit; sotto, la distanza per chi entra a un altro prezzo."""
+    sign = 1 if direction == "LONG" else -1
+    price, stop, target = level.get("price"), level["stop_dist"], level["target_dist"]
     below, above = ("sotto", "sopra") if direction == "LONG" else ("sopra", "sotto")
-    out = [f"   🛑 Stop loss: {_dist(asset, level['stop_dist'])} {below} il tuo prezzo di entrata",
-           f"   🎯 Take profit: {_dist(asset, level['target_dist'])} {above} il tuo prezzo di entrata"]
+    if price:
+        out = [f"   💰 Entrata: circa {_price(asset, price)}",
+               f"   🛑 Stop loss: {_price(asset, price - sign * stop)}",
+               f"   🎯 Take profit: {_price(asset, price + sign * target)}"]
+    else:
+        out = [f"   🛑 Stop loss: {_dist(asset, stop)} {below} il tuo prezzo di entrata",
+               f"   🎯 Take profit: {_dist(asset, target)} {above} il tuo prezzo di entrata"]
     if level.get("risk_eur"):
-        out += [f"   💶 Posizione da circa {_it(level['notional_eur'])} € "
-                f"(margine circa {_it(level['margin_eur'])} €)",
-                f"   ❌ Se scatta lo stop perdi circa {_it(level['risk_eur'])} € "
-                f"· ✅ al take profit guadagni circa {_it(level['gain_eur'])} €",
-                f"   🔢 Quantità: {_it(level['units'], 4)}"]
+        out += [f"   🔢 Quantità: {_it(level['units'], 4)} · ❌ rischi {_it(level['risk_eur'])} € "
+                f"· ✅ puoi guadagnare {_it(level['gain_eur'])} € (margine {_it(level['margin_eur'])} €)"]
+    if price:
+        out.append(f"   ↔️ Se entri a un prezzo diverso: stop {_dist(asset, stop)} {below}, "
+                   f"take profit {_dist(asset, target)} {above}")
     return out
 
 

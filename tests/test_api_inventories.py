@@ -138,8 +138,8 @@ class RunTests(unittest.TestCase):
         with patch("oracle.api_inventories.plan_levels", return_value={"WTI": lv, "Brent": lv}) as p:
             message = api.run(self.release + timedelta(minutes=30), self.rows, items, send=lambda m: "delivered")
         p.assert_called_once_with({"WTI": "LONG", "Brent": "LONG"})
-        self.assertIn("🥇 WTI — ⬆️ LONG\n   🛑 Stop loss: 1,20 $ sotto il tuo prezzo di entrata", message)
-        self.assertIn("🥈 BRENT — ⬆️ LONG\n   🛑 Stop loss", message)
+        self.assertIn("🥇 WTI — ⬆️ LONG\n   💰 Entrata: circa 83,60 $\n   🛑 Stop loss: 82,40 $\n   🎯 Take profit: 86,00 $", message)
+        self.assertIn("🥈 BRENT — ⬆️ LONG\n   💰 Entrata", message)
         self.assertIn("Chiudi al più tardi dopo il dato ufficiale EIA", message)
 
     def test_direction_of(self):
