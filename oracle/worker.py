@@ -8,7 +8,7 @@ from .main import main
 
 def run_forever():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    logging.info("STELLA ROSSA — calendario USA, PAPER ONLY")
+    logging.info("KRASNAYA ZVEZDA (Stella Rossa) — calendario USA, PAPER ONLY")
     while True:
         try:
             started = datetime.now(timezone.utc)

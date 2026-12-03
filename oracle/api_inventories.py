@@ -229,7 +229,7 @@ def _with_levels(lines, levels):
 
 
 def format_message(value, forecast, previous, item, release, eia_time, exact=True, levels=None):
-    lines = ["🔴 STELLA ROSSA — SCORTE API (anticipo del dato EIA)", ""]
+    lines = ["☭ КРАСНАЯ ЗВЕЗДА ★ — SCORTE API (anticipo del dato EIA)", ""]
     if not exact:
         lines += _direction_lines(value, forecast, previous)
     elif forecast is not None:

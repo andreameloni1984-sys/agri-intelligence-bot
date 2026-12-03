@@ -29,7 +29,7 @@ def format_message(event, analysis, source, preliminary=False, test=False, level
         arrow = "⬆️ probabile rialzo" if direction == "LONG" else "⬇️ probabile ribasso"
         lines.append(f"🪙 {asset.upper()} — {arrow} (in osservazione: non è un segnale, il bot misura se ci prende)")
     return "\n".join([
-        ("🧪 TEST — " if test else "") + "🔴 STELLA ROSSA",
+        ("🧪 TEST — " if test else "") + "☭ КРАСНАЯ ЗВЕЗДА ★",
         "",
         f"📅 Evento: {EVENTS[event_kind(event['event'])][1]}",
         f"🕒 Pubblicazione: {stamp:%H:%M} Italia ({stamp:%d/%m/%Y})",

@@ -30,7 +30,7 @@ def message(entries, now):
     from .journal import stats
     week = [e for e in entries if now - datetime.fromisoformat(e["event_time"]) <= timedelta(days=7)]
     w, a = stats(week, now), stats(entries, now)
-    lines = ["🔴 PAGELLINO STELLA ROSSA — dati USA", "",
+    lines = ["☭ КРАСНАЯ ЗВЕЗДА ★ — pagellino dati USA", "",
              f"📅 Questa settimana: {w['eventi_conclusi']} dati seguiti, {w['eventi_con_direzione_dopo_dato']} con una direzione",
              f"• Direzione dopo 30-60 minuti: {_calls_line(w['dopo_dato'])}"]
     tl = _trades_line(w["dopo_dato"])
