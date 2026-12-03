@@ -17,7 +17,7 @@ FRI = datetime(2026, 12, 4, 20, 30, tzinfo=timezone.utc)
 class WeeklyTests(unittest.TestCase):
     def test_message(self):
         text = weekly.message([ENTRY], FRI)
-        self.assertIn("🔴 PAGELLINO STELLA ROSSA", text)
+        self.assertIn("☭ КРАСНАЯ ЗВЕЗДА ★ — pagellino", text)
         self.assertIn("1 giuste · 1 sbagliate", text)
         self.assertIn("✅ 1 take profit · ❌ 1 stop", text)
         self.assertIn("+1,0R (+4,00 €)", text)
