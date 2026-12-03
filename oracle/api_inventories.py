@@ -297,7 +297,14 @@ def run(now=None, rows=None, items=None, send=send_telegram, dry_run=False):
         return message
     delivery = send(message)
     logging.info("[API] value=%s forecast=%s delivery=%s", value, forecast, delivery)
-    if delivery in ("delivered", "rejected", "unknown"):
+    if delivery in ("rejected", "unconfigured"):
+        # sicuramente non consegnato: si riprova ai giri successivi per 45 minuti
+        first_key = f"api_first_failure:{key}"
+        first = storage.load(first_key) or now.isoformat()
+        storage.save(first_key, first)
+        if now - datetime.fromisoformat(first) < timedelta(minutes=45):
+            return message
+    if delivery in ("delivered", "rejected", "unknown", "unconfigured"):
         sent[key] = {"value": value, "exact": exact, "forecast": forecast, "direction": direction, "levels": levels, "at": now.isoformat(), "delivery": delivery}
         storage.save("api_inventories", dict(sorted(sent.items())[-30:]))
     return message
