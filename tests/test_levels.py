@@ -51,9 +51,12 @@ class MessageTests(unittest.TestCase):
         analysis = SimpleNamespace(directions={"Gold": "SHORT", "Copper": "LONG"}, reason="test")
         plan = levels.plan({"Gold": "SHORT"}, fetch=lambda s: hourly(), fx=1.0)
         text = format_message(event, analysis, "x", levels=plan)
-        self.assertIn("🛑 Stop loss: 15,00 $ sopra il tuo prezzo di entrata", text)
-        self.assertIn("🎯 Take profit: 30,00 $ sotto il tuo prezzo di entrata", text)
-        self.assertIn("perdi circa 4,00 €", text)
+        price = plan["Gold"]["price"]
+        self.assertIn(f"💰 Entrata: circa {levels._price('Gold', price)}", text)
+        self.assertIn(f"🛑 Stop loss: {levels._price('Gold', price + 15)}", text)
+        self.assertIn(f"🎯 Take profit: {levels._price('Gold', price - 30)}", text)
+        self.assertIn("rischi 4,00 €", text)
+        self.assertIn("stop 15,00 $ sopra, take profit 30,00 $ sotto", text)
         self.assertIn("dopo 60 minuti", text)
         self.assertIn("🥈 COPPER — LONG\n⏱️", text)   # no levels for Copper: no level lines
 
