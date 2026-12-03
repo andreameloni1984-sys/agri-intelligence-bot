@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
@@ -187,3 +187,43 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(post.call_args.args[0], "https://api.telegram.org/bottest/sendMessage")
         self.assertEqual(post.call_args.kwargs["json"]["text"], "PAPER ONLY")
         self.assertEqual(send_telegram("x"), "unconfigured")
+
+
+class CloseReminderTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch("oracle.storage.DB_PATH", f"{directory}/journal.sqlite3"))
+
+    def _entry(self, sent, delivery="delivered", levels=True):
+        from oracle import storage
+        item = {"sent_at": sent.isoformat(), "delivery": delivery,
+                "directions": {"Gold": "SHORT", "Bitcoin": "LONG"},
+                "levels": {"Gold": {"stop_dist": 1}} if levels else {}}
+        storage.journal_update("DOL:CLAIMS:X", sent.isoformat(), label="Richieste di disoccupazione USA", published=item)
+
+    def test_reminder_sent_once_after_60_minutes(self):
+        from oracle import main
+        sent = datetime(2026, 12, 3, 13, 30, tzinfo=timezone.utc)
+        self._entry(sent)
+        texts = []
+        with patch.object(main, "send_telegram", side_effect=lambda t: texts.append(t) or "delivered"):
+            due = main._close_reminders(sent + timedelta(minutes=30), False)
+            self.assertEqual(due, sent + timedelta(minutes=60))
+            self.assertEqual(texts, [])
+            main._close_reminders(sent + timedelta(minutes=61), False)
+            main._close_reminders(sent + timedelta(minutes=70), False)
+        self.assertEqual(len(texts), 1)
+        self.assertIn("Chiudi adesso se è ancora aperta: GOLD SHORT", texts[0])
+        self.assertNotIn("BITCOIN", texts[0])
+
+    def test_no_reminder_without_levels_or_when_too_late(self):
+        from oracle import main
+        sent = datetime(2026, 12, 3, 13, 30, tzinfo=timezone.utc)
+        self._entry(sent, levels=False)
+        with patch.object(main, "send_telegram") as send:
+            main._close_reminders(sent + timedelta(minutes=61), False)
+            send.assert_not_called()
+        self._entry(sent)
+        with patch.object(main, "send_telegram") as send:
+            main._close_reminders(sent + timedelta(hours=5), False)
+            send.assert_not_called()

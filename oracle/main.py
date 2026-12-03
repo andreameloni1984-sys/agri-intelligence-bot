@@ -8,6 +8,7 @@ Per event:
   * T-30 min: one preliminary message (direction or "previsione non disponibile").
   * From T: poll the issuing agency (15 s, then 30 s, then 2 min) until the figure
     is out, send one "dato pubblicato" message and stop.
+  * T+60 min after each signal with stop/take profit: reminder to close what is still open.
   * T+61 min after each signal: record futures prices for the journal.
 """
 from dataclasses import asdict, fields
@@ -38,6 +39,8 @@ PRICE_RETRY = timedelta(minutes=30)
 PRICE_RETRY_LIMIT = timedelta(hours=6)
 PRICE_EXPIRY = timedelta(days=6)  # Yahoo keeps 1-minute bars for about a week
 STAY_ALIVE = timedelta(minutes=45)
+REMINDER_AFTER = timedelta(minutes=60)
+REMINDER_EXPIRY = timedelta(hours=3)   # dopo 3 ore il promemoria non serve più
 
 
 def _calendar(now):
@@ -176,6 +179,51 @@ def _evaluate_prices(now):
     return next_due
 
 
+def close_reminder_text(item, label):
+    trades = [f"{asset.upper()} {direction}" for asset, direction in item["directions"].items()
+              if direction in ("LONG", "SHORT") and asset in (item.get("levels") or {})]
+    if not trades:
+        return None
+    return "\n".join([
+        "☭ КРАСНАЯ ЗВЕЗДА ★ — ⏰ SONO PASSATI 60 MINUTI",
+        "",
+        f"📅 {label}",
+        f"Chiudi adesso se è ancora aperta: {', '.join(trades)}",
+        "(se ha già preso stop o take profit, non devi fare niente)",
+    ])
+
+
+def _close_reminders(now, dry_run):
+    """Promemoria di chiusura 60 minuti dopo ogni segnale con stop e take profit; restituisce il prossimo."""
+    next_due = None
+    for entry in storage.journal_entries():
+        for phase in ("preliminary", "published"):
+            item = entry.get(phase)
+            if not item or item.get("close_reminder") or item.get("delivery") != "delivered":
+                continue
+            text = close_reminder_text(item, entry.get("label", entry.get("event", "")))
+            if text is None:
+                continue
+            due = datetime.fromisoformat(item["sent_at"]) + REMINDER_AFTER
+            if now >= due + REMINDER_EXPIRY:
+                continue
+            if now < due:
+                next_due = min(filter(None, (next_due, due)))
+                continue
+            if dry_run:
+                print(text)
+                result = "dry-run"
+            else:
+                result = send_telegram(text)
+                if result in ("rejected", "retry"):
+                    next_due = min(filter(None, (next_due, now + timedelta(minutes=2))))
+                    continue
+            item["close_reminder"] = result
+            storage.journal_update(entry["event_id"], entry["event_time"], **{phase: item})
+            logging.info("[REMINDER] id=%s phase=%s result=%s", entry["event_id"], phase, result)
+    return next_due
+
+
 def _weekly_report(now, dry_run):
     from . import weekly
     is_due, week_id = weekly.due(now, storage.load("weekly_report_week"))
@@ -210,6 +258,13 @@ def main(now=None, dry_run=False):
                 due = stamp  # preliminary done: next look at publication time
             if due is not None:
                 next_check = min(next_check, due)
+    try:
+        reminder_due = _close_reminders(now, dry_run)
+    except Exception:
+        logging.exception("[REMINDER] error")
+        reminder_due = None
+    if reminder_due:
+        next_check = min(next_check, reminder_due)
     try:
         price_due = _evaluate_prices(now)
     except Exception:
