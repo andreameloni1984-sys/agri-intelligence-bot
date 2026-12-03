@@ -77,6 +77,11 @@ def _poll_delay(now, stamp):
     return timedelta(seconds=15 if late < timedelta(minutes=5) else 30 if late < timedelta(minutes=20) else 120)
 
 
+# "unknown" (timeout dopo l'invio) NON si ripete: il messaggio potrebbe essere già arrivato.
+DEFINITE_FAILURES = ("rejected", "unconfigured")
+DELIVERY_RETRY_WINDOW = timedelta(minutes=45)
+
+
 def _deliver(event, phase, message, payload, now, dry_run):
     if dry_run:
         logging.info("[DRY-RUN]\n%s", message)
@@ -85,6 +90,17 @@ def _deliver(event, phase, message, payload, now, dry_run):
     if not storage.record(event["id"], phase, fingerprint, now, payload):
         return "duplicate"
     result = send_telegram(message)
+    if result in DEFINITE_FAILURES:
+        # Messaggio sicuramente NON consegnato (Telegram l'ha rifiutato o mancano i segreti):
+        # si riprova per un po', così un problema risolto in fretta non fa perdere il segnale.
+        first_key = f"first_failure:{event['id']}:{phase}"
+        first = storage.load(first_key)
+        if first is None:
+            storage.save(first_key, now.isoformat())
+            first = now.isoformat()
+        if now - datetime.fromisoformat(first) < DELIVERY_RETRY_WINDOW:
+            logging.warning("[TELEGRAM] %s for %s/%s: retrying", result, event["id"], phase)
+            result = "retry"
     storage.finish(event["id"], phase, fingerprint, result)
     return result
 

@@ -110,6 +110,23 @@ class SchedulerTests(unittest.TestCase):
         main(self.stamp + timedelta(seconds=60))
         self.assertEqual(self.telegram.call_count, 2)
 
+    def test_rejected_delivery_is_retried_for_a_while(self):
+        self.release.return_value = Release({"crude_mb": 3.38}, "https://eia.gov")
+        self.telegram.return_value = "rejected"
+        self.assertEqual(main(self.stamp), 30)
+        self.telegram.return_value = "delivered"
+        main(self.stamp + timedelta(minutes=10))
+        main(self.stamp + timedelta(minutes=11))
+        self.assertEqual(self.telegram.call_count, 2)
+
+    def test_rejected_delivery_gives_up_after_45_minutes(self):
+        self.release.return_value = Release({"crude_mb": 3.38}, "https://eia.gov")
+        self.telegram.return_value = "rejected"
+        main(self.stamp)
+        main(self.stamp + timedelta(minutes=46))
+        main(self.stamp + timedelta(minutes=47))
+        self.assertEqual(self.telegram.call_count, 2)
+
     def test_uncertain_delivery_is_not_resent(self):
         self.release.return_value = Release({"crude_mb": 3.38}, "https://eia.gov")
         self.telegram.return_value = "unknown"
