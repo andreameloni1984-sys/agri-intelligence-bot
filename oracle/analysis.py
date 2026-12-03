@@ -7,12 +7,13 @@ reported as not determinable instead of being guessed.
 """
 from .models import Analysis
 
+# Rame tolto (dicembre 2026): con i dati USA indovinava la direzione circa 1 volta su 2.
 MACRO_ASSETS = {
     "cpi": ("Gold", "Platinum"),
-    "ppi": ("Gold", "Copper"),
+    "ppi": ("Gold",),
     "pce": ("Gold", "Platinum"),
-    "nfp": ("Gold", "Copper"),
-    "claims": ("Gold", "Copper"),
+    "nfp": ("Gold",),
+    "claims": ("Gold",),
     "fomc": ("Gold", "Platinum"),
 }
 UNKNOWN = "NON DETERMINABILE"
@@ -104,7 +105,7 @@ def _interpret(kind, release, context, preliminary):
         if not surprise:
             return _unknown(assets, "Inflazione in linea con il consenso o consenso indisponibile.")
         if kind in {"cpi", "pce"} and not core:
-            assets = ("Gold", "Copper")
+            assets = ("Gold",)
         metric = "core_mom_pct" if core else "headline_mom_pct"
         return Analysis(dict.fromkeys(assets, _direction(-surprise)),
                         f"Inflazione {'di fondo' if core else 'generale'} m/m {values[metric]:.1f}% contro consenso "
@@ -125,8 +126,7 @@ def _interpret(kind, release, context, preliminary):
         if surprise and surprise * revision > 0 and abs(revision) >= abs(surprise):
             return _unknown(assets, "La revisione delle richieste precedenti contrasta con la sorpresa corrente.")
         reason = (f"Richieste {values.get('claims', 0):,.0f} contro consenso {baseline.get('claims', 0):,.0f}: lavoro "
-                  f"{'più solido' if surprise > 0 else 'più debole'} del previsto. Effetto opposto su oro (rendimenti) "
-                  "e rame (domanda industriale).").replace(",", ".")
+                  f"{'più solido' if surprise > 0 else 'più debole'} del previsto. Possibile effetto su oro tramite dollaro e rendimenti.").replace(",", ".")
     else:
         surprise = _difference("payrolls", values, baseline)
         unemployment = _difference("unemployment_pct", values, baseline)
@@ -135,11 +135,10 @@ def _interpret(kind, release, context, preliminary):
         if surprise and (surprise * unemployment > 0 or surprise * revisions < 0 and abs(revisions) >= abs(surprise)):
             return _unknown(assets, "Occupazione, disoccupazione o revisioni segnalano impulsi contrastanti.")
         reason = (f"Nuovi impieghi {values.get('payrolls', 0):,.0f} contro consenso {baseline.get('payrolls', 0):,.0f}: lavoro "
-                  f"{'più solido' if surprise > 0 else 'più debole'} del previsto. Effetto opposto su oro (rendimenti) "
-                  "e rame (domanda industriale).").replace(",", ".")
+                  f"{'più solido' if surprise > 0 else 'più debole'} del previsto. Possibile effetto su oro tramite dollaro e rendimenti.").replace(",", ".")
     if not surprise:
         return _unknown(assets, "Dato sul lavoro in linea con il consenso o consenso indisponibile.")
-    return Analysis({assets[0]: _direction(-surprise), assets[1]: _direction(surprise)}, reason)
+    return Analysis({assets[0]: _direction(-surprise)}, reason)
 
 
 # Bitcoin in osservazione: dal 2022 reagisce ai dati USA soprattutto attraverso i tassi, come l'oro
