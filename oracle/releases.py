@@ -17,6 +17,7 @@ BLS_SERIES = {"cpi": "cpi", "ppi": "ppi", "nfp": "empsit"}
 EIA_TABLE = "https://ir.eia.gov/wpsr/table4.csv"
 DOL_PDF = "https://www.dol.gov/ui/data.pdf"
 FRED_TARGET = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFEDTARU"
+FRED_PAYEMS = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PAYEMS"
 WASDE_URL = "https://www.usda.gov/oce/commodity/wasde/wasde{edition}.xml"
 MONTH = r"[A-Z][a-z]+"
 MOVE = r"(increased|rose|rising|up|decreased|declined|fell|falling|down)"
@@ -234,6 +235,30 @@ def parse_pce(html, day, url):
     return None
 
 
+def parse_fred_payems(content, day):
+    """Variazione degli occupati non agricoli dalla serie FRED PAYEMS (in migliaia).
+
+    È il livello del mese di riferimento meno quello del mese prima, revisioni incluse:
+    la stessa cifra del titolo BLS. Vale solo se l'ultimo dato è del mese atteso.
+    """
+    levels = []
+    for line in content.splitlines()[1:]:
+        if "," not in line:
+            continue
+        stamp, value = line.split(",", 1)
+        if value not in {"", "."}:
+            levels.append((date.fromisoformat(stamp), _number(value)))
+    reference = day.replace(day=1) - timedelta(days=1)
+    if len(levels) < 3 or (levels[-1][0].year, levels[-1][0].month) != (reference.year, reference.month):
+        return None
+    months = [stamp.year * 12 + stamp.month for stamp, _ in levels[-3:]]
+    if months[1] - months[0] != 1 or months[2] - months[1] != 1:
+        return None  # un mese mancante: le differenze non sarebbero del mese giusto
+    (_, before_previous), (_, previous_level), (_, last_level) = levels[-3:]
+    return Release({"payrolls": (last_level - previous_level) * 1000}, FRED_PAYEMS,
+                   {"payrolls": (previous_level - before_previous) * 1000})
+
+
 def fetch_release(event, preliminary=False):
     kind = event_kind(event["event"])
     day = datetime.fromisoformat(event["date_utc"]).astimezone(ET).date()
@@ -258,7 +283,11 @@ def fetch_release(event, preliminary=False):
         if kind in BLS_SERIES:
             series = BLS_SERIES[kind]
             url = f"https://www.bls.gov/news.release/{series}.nr0.htm"
-            return parse_bls(download(url).text, kind, url, day)
+            release = parse_bls(download(url).text, kind, url, day)
+            if release is None and kind == "nfp":
+                # Pagina BLS ancora vecchia: la serie FRED ha già il dato del mese di riferimento.
+                return parse_fred_payems(download(f"{FRED_PAYEMS}&cosd={day - timedelta(days=120)}").text, day)
+            return release
         if kind == "claims":
             pdf = PdfReader(io.BytesIO(download(DOL_PDF).content))
             return parse_claims(pdf.pages[0].extract_text(), day) if pdf.pages else None

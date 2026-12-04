@@ -126,3 +126,29 @@ class StaleReleasePageTests(unittest.TestCase):
         page = text("bls_ppi_2026-11-13.txt").replace("Friday, November 13, 2026", "Friday, December 11, 2026")
         self.assertIn("Friday, December 11, 2026", page)
         self.assertIsNone(parse_bls(page, "ppi", "u", date(2026, 12, 11)))
+
+
+class FredPayrollsFallbackTests(unittest.TestCase):
+    """FRED ha il dato di novembre il 4 dicembre 2026 (valori in migliaia, letti da fredgraph.csv)."""
+
+    CSV = """observation_date,PAYEMS
+2026-08-01,159068
+2026-09-01,159071
+2026-10-01,159215
+2026-11-01,159209
+"""
+
+    def test_november_change_from_level_difference(self):
+        from oracle.releases import parse_fred_payems
+        release = parse_fred_payems(self.CSV, date(2026, 12, 4))
+        self.assertEqual(release.actual, {"payrolls": -6000})
+        self.assertEqual(release.previous, {"payrolls": 144000})
+
+    def test_no_november_observation_yet(self):
+        from oracle.releases import parse_fred_payems
+        self.assertIsNone(parse_fred_payems(self.CSV.replace("2026-11-01,159209\n", ""), date(2026, 12, 4)))
+
+    def test_missing_value_is_skipped(self):
+        from oracle.releases import parse_fred_payems
+        csv = self.CSV.replace("2026-10-01,159215", "2026-10-01,.")
+        self.assertIsNone(parse_fred_payems(csv, date(2026, 12, 4)))
