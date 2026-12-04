@@ -36,8 +36,22 @@ def _signed(verb, value):
 
 
 def _dated(text, day):
-    return bool(re.search(rf"\(ET\)|\(Eastern\)", text[:10000], re.I) and re.search(
-        rf"{day:%B}\s+0?{day.day},\s+{day.year}", text[:10000], re.I))
+    # La data di pubblicazione sta nella riga di embargo, in cima. Una pagina vecchia può
+    # citare la data del giorno più in basso («prossima pubblicazione»): non deve bastare.
+    head = text[:600]
+    return bool(re.search(rf"\(ET\)|\(Eastern\)", head, re.I) and re.search(
+        rf"{day:%B}\s+0?{day.day},\s+{day.year}", head, re.I))
+
+
+def _stale(kind, reference):
+    logging.info("[RELEASE] %s: la pagina non è ancora quella di %s, riprovo", kind, reference)
+    return None
+
+
+def _headline_month(text, start):
+    """Mese di riferimento della frase del titolo, es. «rose 0.3 percent in October»."""
+    found = re.search(rf"\bin ({MONTH})\b", text[start:start + 90])
+    return found[1] if found else None
 
 
 def parse_bls(html, kind, url, day):
@@ -46,6 +60,8 @@ def parse_bls(html, kind, url, day):
     text = _html_text(pre.group(1) if pre else html)
     if not _dated(text, day):
         return None
+    # BLS pubblica il mese precedente: una pagina ancora vecchia lo rivela dal titolo.
+    reference = f"{day.replace(day=1) - timedelta(days=1):%B}"
     if kind == "nfp":
         move = re.search(rf"Total nonfarm payroll employment {MOVE} (?:by )?{NUMBER} in {MONTH}", text, re.I)
         if move is None:
@@ -57,6 +73,8 @@ def parse_bls(html, kind, url, day):
             payrolls = _number(move[1])
         else:
             payrolls = _signed(move[1].lower(), move[2])
+        if move[0].split()[-1] != reference:
+            return _stale(kind, reference)
         previous, revised = {}, {}
         updates = re.findall(rf"change (?:in total nonfarm payroll employment )?for ({MONTH}) was revised (?:up|down) by [\d,]+, from {NUMBER} to {NUMBER}", text)
         if updates:
@@ -78,6 +96,8 @@ def parse_bls(html, kind, url, day):
     if not match and not zero:
         return None
     end = (match or zero).end()
+    if _headline_month(text, end) != reference:
+        return _stale(kind, reference)
     previous = re.search(rf"after {MOVE} {NUMBER} percent", text[end:end + 110])
     values = {"headline_mom_pct": _signed(match[1].lower(), match[2]) if match else 0.0}
     core_prefix = "index for all items less food and energy" if kind == "cpi" else "index for final demand less foods, energy, and trade services"

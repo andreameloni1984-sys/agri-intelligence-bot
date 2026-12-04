@@ -102,3 +102,27 @@ class OfficialReleaseFixtureTests(unittest.TestCase):
         wasde = parse_wasde(raw("wasde_2026-11.xml"), date(2026, 11, 10), "u")
         self.assertEqual(wasde.actual, {"Wheat": 743, "Corn": 1758, "Soybeans": 300})
         self.assertEqual(wasde.previous, {"Wheat": 740, "Corn": 1849, "Soybeans": 315})
+
+
+class StaleReleasePageTests(unittest.TestCase):
+    """Il 4 dicembre 2026 BLS era ancora sulla pagina di ottobre, che cita il 4 dicembre in fondo."""
+
+    def test_october_page_is_not_accepted_on_december_release_day(self):
+        self.assertIsNone(parse_bls(text("bls_empsit_2026-11-06.txt"), "nfp", "u", date(2026, 12, 4)))
+
+    def test_december_release_must_name_november(self):
+        html = """<PRE>Transmission of material in this news release is embargoed until USDL-26-1700 8:30 a.m. (ET) Friday, December 4, 2026
+        THE EMPLOYMENT SITUATION - NOVEMBER 2026
+        Total nonfarm payroll employment rose by 92,000 in November, and the unemployment rate changed little at 4.2 percent.</PRE>"""
+        release = parse_bls(html, "nfp", "u", date(2026, 12, 4))
+        self.assertEqual(release.actual["payrolls"], 92000)
+
+    def test_december_embargo_on_october_headline_is_rejected(self):
+        page = text("bls_empsit_2026-11-06.txt").replace("Friday, November 6, 2026", "Friday, December 4, 2026")
+        self.assertIn("Friday, December 4, 2026", page)
+        self.assertIsNone(parse_bls(page, "nfp", "u", date(2026, 12, 4)))
+
+    def test_ppi_october_page_with_november_2022_mention_is_rejected(self):
+        page = text("bls_ppi_2026-11-13.txt").replace("Friday, November 13, 2026", "Friday, December 11, 2026")
+        self.assertIn("Friday, December 11, 2026", page)
+        self.assertIsNone(parse_bls(page, "ppi", "u", date(2026, 12, 11)))
