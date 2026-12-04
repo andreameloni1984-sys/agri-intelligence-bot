@@ -4,6 +4,7 @@ import io
 import logging
 import re
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from xml.etree import ElementTree
 
@@ -18,6 +19,9 @@ EIA_TABLE = "https://ir.eia.gov/wpsr/table4.csv"
 DOL_PDF = "https://www.dol.gov/ui/data.pdf"
 FRED_TARGET = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFEDTARU"
 FRED_PAYEMS = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PAYEMS"
+FRED_ICSA = "https://fred.stlouisfed.org/series/ICSA"
+# Serie FRED per le uscite con variazione mensile: titolo e «core» (None se non c'è).
+FRED_INDEXES = {"cpi": ("CPIAUCSL", "CPILFESL"), "ppi": ("PPIFIS", None), "pce": ("PCEPI", "PCEPILFE")}
 WASDE_URL = "https://www.usda.gov/oce/commodity/wasde/wasde{edition}.xml"
 MONTH = r"[A-Z][a-z]+"
 MOVE = r"(increased|rose|rising|up|decreased|declined|fell|falling|down)"
@@ -246,31 +250,89 @@ def parse_pce(html, day, url):
     return None
 
 
-def parse_fred_payems(content, day):
-    """Variazione degli occupati non agricoli dalla serie FRED PAYEMS (in migliaia).
+def _fred(series, day):
+    return download(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd={day - timedelta(days=400)}").text
 
-    È il livello del mese di riferimento meno quello del mese prima, revisioni incluse:
-    la stessa cifra del titolo BLS. Vale solo se l'ultimo dato è del mese atteso.
-    """
-    levels = []
+
+def _fred_rows(content):
+    """Osservazioni FRED (data, valore), senza i buchi («.» o vuoti)."""
+    rows = []
     for line in content.splitlines()[1:]:
         if "," not in line:
             continue
         stamp, value = line.split(",", 1)
         if value not in {"", "."}:
-            levels.append((date.fromisoformat(stamp), _number(value)))
+            rows.append((date.fromisoformat(stamp), _number(value)))
+    return rows
+
+
+def _reference_rows(rows, day):
+    """Ultime tre osservazioni mensili consecutive; l'ultima deve essere del mese di riferimento."""
     reference = day.replace(day=1) - timedelta(days=1)
-    if len(levels) < 3 or (levels[-1][0].year, levels[-1][0].month) != (reference.year, reference.month):
+    if len(rows) < 3 or (rows[-1][0].year, rows[-1][0].month) != (reference.year, reference.month):
         return None
-    months = [stamp.year * 12 + stamp.month for stamp, _ in levels[-3:]]
+    last = rows[-3:]
+    months = [stamp.year * 12 + stamp.month for stamp, _ in last]
     if months[1] - months[0] != 1 or months[2] - months[1] != 1:
         return None  # un mese mancante: le differenze non sarebbero del mese giusto
-    (_, before_previous), (_, previous_level), (_, last_level) = levels[-3:]
+    return last
+
+
+def _round1(value):
+    return float(Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def _mom_pct(rows):
+    """Variazione % mensile dell'ultimo mese e di quello prima, arrotondata come BLS e BEA."""
+    (_, first), (_, second), (_, third) = rows
+    return _round1((third / second - 1) * 100), _round1((second / first - 1) * 100)
+
+
+def parse_fred_payems(content, day):
+    """Variazione degli occupati non agricoli (PAYEMS, in migliaia): livello del mese meno quello prima.
+
+    Revisioni incluse: la stessa cifra del titolo BLS. Vale solo se l'ultimo dato è del mese atteso.
+    """
+    rows = _reference_rows(_fred_rows(content), day)
+    if rows is None:
+        return None
+    (_, before_previous), (_, previous_level), (_, last_level) = rows
     return Release({"payrolls": (last_level - previous_level) * 1000}, FRED_PAYEMS,
                    {"payrolls": (previous_level - before_previous) * 1000})
 
 
-def fetch_release(event, preliminary=False):
+def parse_fred_claims(content, day):
+    """Richieste iniziali (ICSA): l'ultima settimana finisce il sabato prima della pubblicazione."""
+    rows = _fred_rows(content)
+    if len(rows) < 2:
+        return None
+    (previous_day, previous), (last_day, last) = rows[-2:]
+    if last_day.weekday() != 5 or not 0 < (day - last_day).days <= 7 or (last_day - previous_day).days != 7:
+        return None
+    return Release({"claims": last}, FRED_ICSA, {"claims": previous})
+
+
+def _backup_release(kind, day):
+    """Fonte di riserva da FRED, solo per le uscite che hanno una serie pubblica."""
+    if kind == "nfp":
+        return parse_fred_payems(_fred("PAYEMS", day), day)
+    if kind == "claims":
+        return parse_fred_claims(_fred("ICSA", day), day)
+    if kind not in FRED_INDEXES:
+        return None
+    headline_id, core_id = FRED_INDEXES[kind]
+    rows = _reference_rows(_fred_rows(_fred(headline_id, day)), day)
+    if rows is None:
+        return None
+    current, prior = _mom_pct(rows)
+    actual, previous = {"headline_mom_pct": current}, {"headline_mom_pct": prior}
+    core_rows = _reference_rows(_fred_rows(_fred(core_id, day)), day) if core_id else None
+    if core_rows is not None:
+        actual["core_mom_pct"] = _mom_pct(core_rows)[0]
+    return Release(actual, f"https://fred.stlouisfed.org/series/{headline_id}", previous)
+
+
+def _primary_release(event, preliminary=False):
     kind = event_kind(event["event"])
     day = datetime.fromisoformat(event["date_utc"]).astimezone(ET).date()
     try:
@@ -294,11 +356,7 @@ def fetch_release(event, preliminary=False):
         if kind in BLS_SERIES:
             series = BLS_SERIES[kind]
             url = f"https://www.bls.gov/news.release/{series}.nr0.htm"
-            release = parse_bls(download(url).text, kind, url, day)
-            if release is None and kind == "nfp":
-                # Pagina BLS ancora vecchia: la serie FRED ha già il dato del mese di riferimento.
-                return parse_fred_payems(download(f"{FRED_PAYEMS}&cosd={day - timedelta(days=120)}").text, day)
-            return release
+            return parse_bls(download(url).text, kind, url, day)
         if kind == "claims":
             pdf = PdfReader(io.BytesIO(download(DOL_PDF).content))
             return parse_claims(pdf.pages[0].extract_text(), day) if pdf.pages else None
@@ -308,3 +366,17 @@ def fetch_release(event, preliminary=False):
     except Exception as exc:  # HTTP, timeout, malformed document: the release is not usable yet
         logging.info("[RELEASE] id=%s waiting error=%s", event["id"], type(exc).__name__)
     return None
+
+
+def fetch_release(event, preliminary=False):
+    """Fonte ufficiale; se non è pronta, la riserva FRED (mai prima dell'uscita)."""
+    release = _primary_release(event, preliminary)
+    if release is not None or preliminary:
+        return release
+    kind = event_kind(event["event"])
+    day = datetime.fromisoformat(event["date_utc"]).astimezone(ET).date()
+    try:
+        return _backup_release(kind, day)
+    except Exception as exc:  # rete o formato cambiato: la riserva non è disponibile
+        logging.info("[RELEASE] id=%s backup error=%s", event["id"], type(exc).__name__)
+        return None

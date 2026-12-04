@@ -169,3 +169,50 @@ class NovemberFlatPayrollsTests(unittest.TestCase):
 
     def test_flat_wording_for_a_different_month_is_rejected(self):
         self.assertIsNone(parse_bls(self.PAGE, "nfp", "u", date(2027, 1, 8)))
+
+
+class FredBackupTests(unittest.TestCase):
+    """Riserve FRED: i valori sono quelli letti da fredgraph.csv, confrontati con i fixture ufficiali."""
+
+    def _mom(self, csv, day):
+        from oracle.releases import _fred_rows, _mom_pct, _reference_rows
+        return _mom_pct(_reference_rows(_fred_rows(csv), day))
+
+    def test_cpi_october_matches_official_headline_and_previous(self):
+        csv = "observation_date,CPIAUCSL\n2026-08-01,334.131\n2026-09-01,336.298\n2026-10-01,337.476\n"
+        self.assertEqual(self._mom(csv, date(2026, 11, 10)), (0.4, 0.6))  # fixture: 0.4, prima 0.6
+
+    def test_cpi_core_october_matches_official(self):
+        csv = "observation_date,CPILFESL\n2026-08-01,337.765\n2026-09-01,338.896\n2026-10-01,339.900\n"
+        self.assertEqual(self._mom(csv, date(2026, 11, 10))[0], 0.3)  # fixture: 0.3
+
+    def test_ppi_october_matches_official_headline(self):
+        csv = "observation_date,PPIFIS\n2026-08-01,157.482\n2026-09-01,159.699\n2026-10-01,160.254\n"
+        self.assertEqual(self._mom(csv, date(2026, 11, 13))[0], 0.3)  # fixture: 0.3
+
+    def test_pce_september_matches_official_headline_and_core(self):
+        pce = "observation_date,PCEPI\n2026-07-01,131.185\n2026-08-01,131.625\n2026-09-01,132.283\n"
+        core = "observation_date,PCEPILFE\n2026-07-01,130.148\n2026-08-01,130.505\n2026-09-01,130.929\n"
+        self.assertEqual(self._mom(pce, date(2026, 10, 29))[0], 0.5)   # fixture: 0.5
+        self.assertEqual(self._mom(core, date(2026, 10, 29))[0], 0.3)  # fixture: 0.3
+
+    def test_rounding_is_half_up_like_bls(self):
+        from oracle.releases import _round1
+        self.assertEqual(_round1(0.35), 0.4)
+        self.assertEqual(_round1(0.3499), 0.3)
+
+    def test_claims_week_before_release_day(self):
+        from oracle.releases import parse_fred_claims
+        csv = "observation_date,ICSA\n2026-11-07,202000\n2026-11-14,203000\n"
+        release = parse_fred_claims(csv, date(2026, 11, 19))
+        self.assertEqual((release.actual, release.previous), ({"claims": 203000}, {"claims": 202000}))
+
+    def test_claims_stale_week_is_rejected(self):
+        from oracle.releases import parse_fred_claims
+        csv = "observation_date,ICSA\n2026-11-07,202000\n2026-11-14,203000\n"
+        self.assertIsNone(parse_fred_claims(csv, date(2026, 11, 26)))
+
+    def test_no_backup_for_kinds_without_a_fred_series(self):
+        from oracle.releases import _backup_release
+        self.assertIsNone(_backup_release("fomc", date(2026, 12, 4)))
+        self.assertIsNone(_backup_release("eia", date(2026, 12, 4)))
