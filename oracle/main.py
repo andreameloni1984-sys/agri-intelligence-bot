@@ -41,6 +41,7 @@ PRICE_EXPIRY = timedelta(days=6)  # Yahoo keeps 1-minute bars for about a week
 STAY_ALIVE = timedelta(minutes=45)
 REMINDER_AFTER = timedelta(minutes=60)
 REMINDER_EXPIRY = timedelta(hours=3)   # dopo 3 ore il promemoria non serve più
+LATE_ALERT = timedelta(minutes=30)     # dato non ancora leggibile dopo 30 minuti: un solo avviso
 
 
 def _calendar(now):
@@ -108,6 +109,17 @@ def _deliver(event, phase, message, payload, now, dry_run):
     return result
 
 
+def _alert_if_late(event, stamp, now, dry_run):
+    """Un solo avviso se il dato non si legge entro 30 minuti: meglio un messaggio che un silenzio."""
+    key = f"late:{event['id']}"
+    if dry_run or now - stamp < LATE_ALERT or storage.load(key):
+        return
+    storage.save(key, now.isoformat())
+    minutes = int((now - stamp).total_seconds() // 60)
+    send_telegram(f"⚠️ {event['event']}: dato non ancora leggibile da fonte ufficiale o di riserva "
+                  f"{minutes} minuti dopo l'uscita. Nessun segnale per ora: continuo a controllare.")
+
+
 def _process(event, stamp, now, dry_run):
     """Handle the current phase of one event; return when it needs another look (or None)."""
     event_id = event["id"]
@@ -124,6 +136,7 @@ def _process(event, stamp, now, dry_run):
     release = None if preliminary else fetch_release(event)
     if not preliminary and (release is None or not release.actual):
         logging.info("[EVENT] id=%s waiting_for_release", event_id)
+        _alert_if_late(event, stamp, now, dry_run)
         return now + _poll_delay(now, stamp)
 
     release = release or Release({}, event["url"])
