@@ -41,6 +41,7 @@ PRICE_EXPIRY = timedelta(days=6)  # Yahoo keeps 1-minute bars for about a week
 STAY_ALIVE = timedelta(minutes=45)
 REMINDER_AFTER = timedelta(minutes=60)
 REMINDER_EXPIRY = timedelta(hours=3)   # dopo 3 ore il promemoria non serve più
+LATE_CHECK_LIMIT = timedelta(hours=1)  # avviso di mancata lettura: solo nell'ora dopo la fine della finestra
 
 
 def _calendar(now):
@@ -106,6 +107,19 @@ def _deliver(event, phase, message, payload, now, dry_run):
             result = "retry"
     storage.finish(event["id"], phase, fingerprint, result)
     return result
+
+
+def _alert_if_unread(event, now, dry_run):
+    """Un solo avviso alla fine della finestra se il dato non è mai stato letto: meglio un messaggio che un silenzio."""
+    key = f"late:{event['id']}"
+    if dry_run or storage.load(key):
+        return
+    _, delivery = storage.last_result(event["id"], "published")
+    if delivery == "delivered":
+        return
+    storage.save(key, now.isoformat())
+    send_telegram(f"⚠️ {event['event']}: dato non letto entro 2 ore dall'uscita. "
+                  "Nessun segnale da questa uscita: controlla la fonte ufficiale.")
 
 
 def _process(event, stamp, now, dry_run):
@@ -258,6 +272,8 @@ def main(now=None, dry_run=False):
                 due = stamp  # preliminary done: next look at publication time
             if due is not None:
                 next_check = min(next_check, due)
+        elif now < stamp + POST_WINDOW + LATE_CHECK_LIMIT:
+            _alert_if_unread(event, now, dry_run)
     try:
         reminder_due = _close_reminders(now, dry_run)
     except Exception:

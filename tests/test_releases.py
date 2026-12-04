@@ -126,3 +126,115 @@ class StaleReleasePageTests(unittest.TestCase):
         page = text("bls_ppi_2026-11-13.txt").replace("Friday, November 13, 2026", "Friday, December 11, 2026")
         self.assertIn("Friday, December 11, 2026", page)
         self.assertIsNone(parse_bls(page, "ppi", "u", date(2026, 12, 11)))
+
+
+class FredPayrollsFallbackTests(unittest.TestCase):
+    """FRED ha il dato di novembre il 4 dicembre 2026 (valori in migliaia, letti da fredgraph.csv)."""
+
+    CSV = """observation_date,PAYEMS
+2026-08-01,159068
+2026-09-01,159071
+2026-10-01,159215
+2026-11-01,159209
+"""
+
+    def test_november_change_from_level_difference(self):
+        from oracle.releases import parse_fred_payems
+        release = parse_fred_payems(self.CSV, date(2026, 12, 4))
+        self.assertEqual(release.actual, {"payrolls": -6000})
+        self.assertEqual(release.previous, {"payrolls": 144000})
+
+    def test_no_november_observation_yet(self):
+        from oracle.releases import parse_fred_payems
+        self.assertIsNone(parse_fred_payems(self.CSV.replace("2026-11-01,159209\n", ""), date(2026, 12, 4)))
+
+    def test_missing_value_is_skipped(self):
+        from oracle.releases import parse_fred_payems
+        csv = self.CSV.replace("2026-10-01,159215", "2026-10-01,.")
+        self.assertIsNone(parse_fred_payems(csv, date(2026, 12, 4)))
+
+
+class NovemberFlatPayrollsTests(unittest.TestCase):
+    """Rapporto di novembre 2026 (4 dicembre): «was essentially unchanged in November (-6,000)»."""
+
+    PAGE = """Transmission of material in this news release is embargoed until USDL-26-1747
+    8:30 a.m. (ET) Friday, December 4, 2026
+    THE EMPLOYMENT SITUATION - NOVEMBER 2026
+    Total nonfarm payroll employment was essentially unchanged in November (-6,000), and the unemployment rate changed little at 4.0 percent, the U.S. Bureau of Labor Statistics reported today.
+    The change in total nonfarm payroll employment for September was revised down by 57,000, from +60,000 to +3,000, and the change for October was revised down by 21,000, from +165,000 to +144,000."""
+
+    def test_flat_wording_reads_november_change_and_unemployment(self):
+        release = parse_bls(self.PAGE, "nfp", "u", date(2026, 12, 4))
+        self.assertEqual(release.actual, {"payrolls": -6000, "unemployment_pct": 4.0})
+
+    def test_flat_wording_for_a_different_month_is_rejected(self):
+        self.assertIsNone(parse_bls(self.PAGE, "nfp", "u", date(2027, 1, 8)))
+
+
+class FredBackupTests(unittest.TestCase):
+    """Riserve FRED: i valori sono quelli letti da fredgraph.csv, confrontati con i fixture ufficiali."""
+
+    def _mom(self, csv, day):
+        from oracle.releases import _fred_rows, _mom_pct, _reference_rows
+        return _mom_pct(_reference_rows(_fred_rows(csv), day))
+
+    def test_cpi_october_matches_official_headline_and_previous(self):
+        csv = "observation_date,CPIAUCSL\n2026-08-01,334.131\n2026-09-01,336.298\n2026-10-01,337.476\n"
+        self.assertEqual(self._mom(csv, date(2026, 11, 10)), (0.4, 0.6))  # fixture: 0.4, prima 0.6
+
+    def test_cpi_core_october_matches_official(self):
+        csv = "observation_date,CPILFESL\n2026-08-01,337.765\n2026-09-01,338.896\n2026-10-01,339.900\n"
+        self.assertEqual(self._mom(csv, date(2026, 11, 10))[0], 0.3)  # fixture: 0.3
+
+    def test_ppi_october_matches_official_headline(self):
+        csv = "observation_date,PPIFIS\n2026-08-01,157.482\n2026-09-01,159.699\n2026-10-01,160.254\n"
+        self.assertEqual(self._mom(csv, date(2026, 11, 13))[0], 0.3)  # fixture: 0.3
+
+    def test_pce_september_matches_official_headline_and_core(self):
+        pce = "observation_date,PCEPI\n2026-07-01,131.185\n2026-08-01,131.625\n2026-09-01,132.283\n"
+        core = "observation_date,PCEPILFE\n2026-07-01,130.148\n2026-08-01,130.505\n2026-09-01,130.929\n"
+        self.assertEqual(self._mom(pce, date(2026, 10, 29))[0], 0.5)   # fixture: 0.5
+        self.assertEqual(self._mom(core, date(2026, 10, 29))[0], 0.3)  # fixture: 0.3
+
+    def test_rounding_is_half_up_like_bls(self):
+        from oracle.releases import _round1
+        self.assertEqual(_round1(0.35), 0.4)
+        self.assertEqual(_round1(0.3499), 0.3)
+
+    def test_claims_week_before_release_day(self):
+        from oracle.releases import parse_fred_claims
+        csv = "observation_date,ICSA\n2026-11-07,202000\n2026-11-14,203000\n"
+        release = parse_fred_claims(csv, date(2026, 11, 19))
+        self.assertEqual((release.actual, release.previous), ({"claims": 203000}, {"claims": 202000}))
+
+    def test_claims_stale_week_is_rejected(self):
+        from oracle.releases import parse_fred_claims
+        csv = "observation_date,ICSA\n2026-11-07,202000\n2026-11-14,203000\n"
+        self.assertIsNone(parse_fred_claims(csv, date(2026, 11, 26)))
+
+    def test_no_backup_for_kinds_without_a_fred_series(self):
+        from oracle.releases import _backup_release
+        self.assertIsNone(_backup_release("fomc", date(2026, 12, 4), {}))
+        self.assertIsNone(_backup_release("wasde", date(2026, 12, 4), {}))
+
+
+class EiaBackupTests(unittest.TestCase):
+    """Pagina dati EIA (stesso ente della tabella WPSR), fotografata il giorno della pubblicazione."""
+
+    def snapshot_until(self, last_week):
+        html = text("eia_dnav_crude_2026-11.html")
+        if last_week == "11/13":
+            return html.split("<td class='B5'>11/20")[0] + "</tr></table>"
+        return html
+
+    def test_crude_change_matches_official_difference(self):
+        from oracle.releases import parse_eia_dnav
+        self.assertEqual(parse_eia_dnav(self.snapshot_until("11/13"), date(2026, 11, 13)), 3.38)  # fixture: 3.380
+
+    def test_week_not_yet_published_is_not_used(self):
+        from oracle.releases import parse_eia_dnav
+        self.assertIsNone(parse_eia_dnav(self.snapshot_until("11/13"), date(2026, 11, 20)))
+
+    def test_newer_week_on_the_page_is_not_mistaken_for_the_release(self):
+        from oracle.releases import parse_eia_dnav
+        self.assertIsNone(parse_eia_dnav(self.snapshot_until("full"), date(2026, 11, 13)))
