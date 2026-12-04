@@ -148,12 +148,21 @@ class ReplayTests(unittest.TestCase):
                 self.clock[0] = EIA + timedelta(minutes=minutes)
                 run(clock=lambda: self.clock[0], sleep=self.advance)
         messages = [call.args[0] for call in self.telegram.call_args_list]
-        # La previsione, poi un solo avviso «dato non leggibile» dopo 30 minuti: mai un risultato.
-        self.assertEqual(len(messages), 2)
+        self.assertEqual(len(messages), 1)  # only the preview, which states that no forecast exists
         self.assertIn("Previsione non disponibile", messages[0])
         self.assertIn("Consenso: n/d", messages[0])
-        self.assertIn("non ancora leggibile", messages[1])
-        self.assertNotIn("dato pubblicato", messages[1].lower())
         entry = storage.journal_entries()[0]
         self.assertNotIn("published", entry)
         self.assertEqual(stats([entry], EIA + timedelta(hours=3))["copertura_dato_pubblicato_pct"], 0.0)
+
+    def test_unread_release_gets_one_alert_at_the_end_of_the_window(self):
+        with patch("oracle.net.get", side_effect=requests.ConnectionError("down")):
+            self.clock[0] = EIA - timedelta(minutes=30)
+            run(clock=lambda: self.clock[0], sleep=self.advance)
+            for minutes in (0, 30, 119, 125, 180):
+                self.clock[0] = EIA + timedelta(minutes=minutes)
+                run(clock=lambda: self.clock[0], sleep=self.advance)
+        messages = [call.args[0] for call in self.telegram.call_args_list]
+        self.assertEqual(len(messages), 2)  # la previsione, poi un solo avviso a fine finestra
+        self.assertIn("non letto entro 2 ore", messages[1])
+        self.assertNotIn("dato pubblicato", messages[1].lower())
