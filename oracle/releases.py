@@ -22,6 +22,9 @@ FRED_PAYEMS = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PAYEMS"
 FRED_ICSA = "https://fred.stlouisfed.org/series/ICSA"
 # Serie FRED per le uscite con variazione mensile: titolo e «core» (None se non c'è).
 FRED_INDEXES = {"cpi": ("CPIAUCSL", "CPILFESL"), "ppi": ("PPIFIS", None), "pce": ("PCEPI", "PCEPILFE")}
+# Pagina dati EIA (stesso ente della tabella WPSR): riserva per le scorte settimanali.
+EIA_DNAV = "https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=PET&s={series}&f=W"
+EIA_BACKUP = {"crude_mb": "WCESTUS1", "gasoline_mb": "WGTSTUS1", "distillates_mb": "WDISTUS1"}
 WASDE_URL = "https://www.usda.gov/oce/commodity/wasde/wasde{edition}.xml"
 MONTH = r"[A-Z][a-z]+"
 MOVE = r"(increased|rose|rising|up|decreased|declined|fell|falling|down)"
@@ -312,8 +315,39 @@ def parse_fred_claims(content, day):
     return Release({"claims": last}, FRED_ICSA, {"claims": previous})
 
 
-def _backup_release(kind, day):
-    """Fonte di riserva da FRED, solo per le uscite che hanno una serie pubblica."""
+def parse_eia_dnav(html, period):
+    """Pagina dati EIA (settimane per mese): variazione dell'ultima settimana, in milioni di barili.
+
+    Vale solo se l'ultima settimana pubblicata è quella del periodo atteso.
+    """
+    weeks = []
+    for block in re.finditer(r"<tr>\s*<td class='B6'>&nbsp;&nbsp;(\d{4})-\w{3}</td>(.*?)</tr>", html, re.S):
+        year = int(block[1])
+        for month, day, value in re.findall(
+                r"<td class='B5'>(\d{2})/(\d{2})&nbsp;</td>\s*<td class='B3'>([\d,]+)&nbsp;", block[2]):
+            weeks.append((date(year, int(month), int(day)), _number(value)))
+    weeks.sort()
+    if len(weeks) < 2 or weeks[-1][0] != period:
+        return None
+    return (weeks[-1][1] - weeks[-2][1]) / 1000
+
+
+def _eia_backup(event, day):
+    period = date.fromisoformat(event["period"])
+    actual = {}
+    for key, series in EIA_BACKUP.items():
+        url = EIA_DNAV.format(series=series)
+        value = parse_eia_dnav(download(url).text, period)
+        if value is None:
+            return None  # una serie mancante: meglio aspettare che un dato a metà
+        actual[key] = value
+    return Release(actual, EIA_DNAV.format(series="WCESTUS1"))
+
+
+def _backup_release(kind, day, event):
+    """Fonte di riserva, solo per le uscite che hanno una serie pubblica."""
+    if kind == "eia":
+        return _eia_backup(event, day)
     if kind == "nfp":
         return parse_fred_payems(_fred("PAYEMS", day), day)
     if kind == "claims":
@@ -376,7 +410,7 @@ def fetch_release(event, preliminary=False):
     kind = event_kind(event["event"])
     day = datetime.fromisoformat(event["date_utc"]).astimezone(ET).date()
     try:
-        return _backup_release(kind, day)
+        return _backup_release(kind, day, event)
     except Exception as exc:  # rete o formato cambiato: la riserva non è disponibile
         logging.info("[RELEASE] id=%s backup error=%s", event["id"], type(exc).__name__)
         return None
