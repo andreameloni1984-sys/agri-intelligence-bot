@@ -214,5 +214,27 @@ class FredBackupTests(unittest.TestCase):
 
     def test_no_backup_for_kinds_without_a_fred_series(self):
         from oracle.releases import _backup_release
-        self.assertIsNone(_backup_release("fomc", date(2026, 12, 4)))
-        self.assertIsNone(_backup_release("eia", date(2026, 12, 4)))
+        self.assertIsNone(_backup_release("fomc", date(2026, 12, 4), {}))
+        self.assertIsNone(_backup_release("wasde", date(2026, 12, 4), {}))
+
+
+class EiaBackupTests(unittest.TestCase):
+    """Pagina dati EIA (stesso ente della tabella WPSR), fotografata il giorno della pubblicazione."""
+
+    def snapshot_until(self, last_week):
+        html = text("eia_dnav_crude_2026-11.html")
+        if last_week == "11/13":
+            return html.split("<td class='B5'>11/20")[0] + "</tr></table>"
+        return html
+
+    def test_crude_change_matches_official_difference(self):
+        from oracle.releases import parse_eia_dnav
+        self.assertEqual(parse_eia_dnav(self.snapshot_until("11/13"), date(2026, 11, 13)), 3.38)  # fixture: 3.380
+
+    def test_week_not_yet_published_is_not_used(self):
+        from oracle.releases import parse_eia_dnav
+        self.assertIsNone(parse_eia_dnav(self.snapshot_until("11/13"), date(2026, 11, 20)))
+
+    def test_newer_week_on_the_page_is_not_mistaken_for_the_release(self):
+        from oracle.releases import parse_eia_dnav
+        self.assertIsNone(parse_eia_dnav(self.snapshot_until("full"), date(2026, 11, 13)))
