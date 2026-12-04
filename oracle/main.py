@@ -10,6 +10,8 @@ Per event:
     is out, send one "dato pubblicato" message and stop.
   * T+60 min after each signal with stop/take profit: reminder to close what is still open.
   * T+61 min after each signal: record futures prices for the journal.
+  * Tassi BCE (solo osservazione, nessun segnale): preavviso a T-30 min, poi esito quando
+    la serie FRED riporta la data di efficacia (vedi oracle/ecb.py).
 """
 from dataclasses import asdict, fields
 from datetime import datetime, timedelta, timezone
@@ -19,9 +21,10 @@ import json
 import logging
 import time
 
-from . import storage
+from . import ecb, storage
 from .analysis import UNKNOWN, interpret
 from .calendar import fetch_economic_calendar
+from .consensus import forexfactory_week
 from .models import EVENTS, Context, Release, event_kind
 from .news import fetch_context
 from .levels import plan as plan_levels
@@ -42,6 +45,7 @@ STAY_ALIVE = timedelta(minutes=45)
 REMINDER_AFTER = timedelta(minutes=60)
 REMINDER_EXPIRY = timedelta(hours=3)   # dopo 3 ore il promemoria non serve più
 LATE_CHECK_LIMIT = timedelta(hours=1)  # avviso di mancata lettura: solo nell'ora dopo la fine della finestra
+ECB_RECHECK = timedelta(hours=6)       # esito BCE: FRED cambia alla data di efficacia, non serve controllare di più
 
 
 def _calendar(now):
@@ -193,6 +197,70 @@ def _evaluate_prices(now):
     return next_due
 
 
+def _fred_series():
+    try:
+        return ecb.fetch_series()
+    except Exception as exc:
+        logging.warning("[ECB] fred error=%s", type(exc).__name__)
+        return None
+
+
+def _ecb_week_rows(now, dry_run):
+    """Feed ForexFactory della settimana, letto una sola volta a settimana per le decisioni BCE."""
+    year, week, _ = now.isocalendar()
+    marker = f"{year}-W{week:02d}"
+    if storage.load("ecb_week") == marker:
+        return []
+    rows = forexfactory_week(now)
+    if not dry_run:
+        storage.save("ecb_week", marker)
+    return rows
+
+
+def _ecb_observation(now, dry_run):
+    """Osservazione senza segnale delle decisioni BCE sui tassi; restituisce il prossimo controllo.
+
+    Il feed ForexFactory copre solo la settimana in corso: le decisioni viste restano nello
+    storage finché l'esito è letto o il termine è scaduto.
+    """
+    pending = storage.load("ecb_pending", {})
+    for item in ecb.decisions(_ecb_week_rows(now, dry_run)):
+        pending.setdefault(item["id"], item)
+    series = None
+    next_due = None
+    for key, item in list(pending.items()):
+        stamp = datetime.fromisoformat(item["stamp"])
+        if now >= stamp + ecb.WAIT_LIMIT + LATE_CHECK_LIMIT:
+            del pending[key]
+            continue
+        if now < stamp - PRE_WINDOW:
+            next_due = min(filter(None, (next_due, stamp - PRE_WINDOW)))
+            continue
+        if series is None:
+            series = _fred_series()
+        event = {"id": key}
+        if now < stamp:
+            delivery = _deliver(event, "preliminary", ecb.preliminary_text(item, series), item, now, dry_run)
+            wake = now + timedelta(seconds=30) if delivery == "retry" else stamp
+            next_due = min(filter(None, (next_due, wake)))
+            continue
+        result = ecb.outcome(series, stamp.astimezone(ecb.ROME).date()) if series else None
+        if result is None and now < stamp + ecb.WAIT_LIMIT:
+            next_due = min(filter(None, (next_due, now + ECB_RECHECK)))
+            continue
+        phase = "published" if result else "late"
+        text = ecb.published_text(item, result) if result else ecb.late_text(item)
+        delivery = _deliver(event, phase, text, {**item, "outcome": result}, now, dry_run)
+        logging.info("[ECB] id=%s phase=%s telegram=%s", key, phase, delivery)
+        if delivery == "retry":
+            next_due = min(filter(None, (next_due, now + timedelta(seconds=30))))
+            continue
+        del pending[key]
+    if not dry_run:
+        storage.save("ecb_pending", pending)
+    return next_due
+
+
 def close_reminder_text(item, label):
     trades = [f"{asset.upper()} {direction}" for asset, direction in item["directions"].items()
               if direction in ("LONG", "SHORT") and asset in (item.get("levels") or {})]
@@ -274,6 +342,13 @@ def main(now=None, dry_run=False):
                 next_check = min(next_check, due)
         elif now < stamp + POST_WINDOW + LATE_CHECK_LIMIT:
             _alert_if_unread(event, now, dry_run)
+    try:
+        ecb_due = _ecb_observation(now, dry_run)
+    except Exception:
+        logging.exception("[ECB] observation error")
+        ecb_due = None
+    if ecb_due:
+        next_check = min(next_check, ecb_due)
     try:
         reminder_due = _close_reminders(now, dry_run)
     except Exception:

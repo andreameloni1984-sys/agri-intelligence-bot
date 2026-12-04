@@ -14,6 +14,7 @@ import logging
 import re
 
 from . import net, storage
+from .ecb import is_ecb_rate
 from .models import Context, event_kind
 
 FF_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
@@ -51,7 +52,7 @@ def parse_ff_value(text):
 
 
 def forexfactory_week(now):
-    """USD rows of the current week, fetched at most once per hour."""
+    """USD rows and ECB rate-decision rows of the current week, fetched at most once per hour."""
     cache = storage.load("ff_week", {})
     fetched = datetime.fromisoformat(cache["fetched"]) if "fetched" in cache else None
     failed = datetime.fromisoformat(cache["failed"]) if "failed" in cache else None
@@ -59,7 +60,7 @@ def forexfactory_week(now):
         return cache.get("rows", [])
     try:
         rows = [row for row in net.get(FF_URL, timeout=10).json()
-                if isinstance(row, dict) and row.get("country") == "USD"]
+                if isinstance(row, dict) and (row.get("country") == "USD" or is_ecb_rate(row))]
         storage.save("ff_week", {"fetched": now.isoformat(), "rows": rows})
         return rows
     except Exception as exc:  # network, HTTP, JSON: keep the last good copy, retry later
