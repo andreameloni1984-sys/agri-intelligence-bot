@@ -152,3 +152,20 @@ class FredPayrollsFallbackTests(unittest.TestCase):
         from oracle.releases import parse_fred_payems
         csv = self.CSV.replace("2026-10-01,159215", "2026-10-01,.")
         self.assertIsNone(parse_fred_payems(csv, date(2026, 12, 4)))
+
+
+class NovemberFlatPayrollsTests(unittest.TestCase):
+    """Rapporto di novembre 2026 (4 dicembre): «was essentially unchanged in November (-6,000)»."""
+
+    PAGE = """Transmission of material in this news release is embargoed until USDL-26-1747
+    8:30 a.m. (ET) Friday, December 4, 2026
+    THE EMPLOYMENT SITUATION - NOVEMBER 2026
+    Total nonfarm payroll employment was essentially unchanged in November (-6,000), and the unemployment rate changed little at 4.0 percent, the U.S. Bureau of Labor Statistics reported today.
+    The change in total nonfarm payroll employment for September was revised down by 57,000, from +60,000 to +3,000, and the change for October was revised down by 21,000, from +165,000 to +144,000."""
+
+    def test_flat_wording_reads_november_change_and_unemployment(self):
+        release = parse_bls(self.PAGE, "nfp", "u", date(2026, 12, 4))
+        self.assertEqual(release.actual, {"payrolls": -6000, "unemployment_pct": 4.0})
+
+    def test_flat_wording_for_a_different_month_is_rejected(self):
+        self.assertIsNone(parse_bls(self.PAGE, "nfp", "u", date(2027, 1, 8)))

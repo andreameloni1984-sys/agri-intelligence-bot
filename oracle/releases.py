@@ -65,16 +65,27 @@ def parse_bls(html, kind, url, day):
     reference = f"{day.replace(day=1) - timedelta(days=1):%B}"
     if kind == "nfp":
         move = re.search(rf"Total nonfarm payroll employment {MOVE} (?:by )?{NUMBER} in {MONTH}", text, re.I)
-        if move is None:
+        if move is not None:
+            payrolls = _signed(move[1].lower(), move[2])
+            headline_month = move[0].split()[-1]
+        else:
             move = re.search(
                 rf"Total nonfarm payroll employment changed little \(({NUMBER[1:-1]})\) in {MONTH}", text, re.I
             )
-            if move is None:
-                return None
-            payrolls = _number(move[1])
-        else:
-            payrolls = _signed(move[1].lower(), move[2])
-        if move[0].split()[-1] != reference:
+            if move is not None:
+                payrolls = _number(move[1])
+                headline_month = move[0].split()[-1]
+            else:
+                # «was essentially unchanged in November (-6,000)»: qui il mese viene prima del numero.
+                flat = re.search(
+                    rf"Total nonfarm payroll employment (?:was )?essentially unchanged in ({MONTH}) \(({NUMBER[1:-1]})\)",
+                    text, re.I,
+                )
+                if flat is None:
+                    return None
+                payrolls = _number(flat[2])
+                headline_month = flat[1]
+        if headline_month != reference:
             return _stale(kind, reference)
         previous, revised = {}, {}
         updates = re.findall(rf"change (?:in total nonfarm payroll employment )?for ({MONTH}) was revised (?:up|down) by [\d,]+, from {NUMBER} to {NUMBER}", text)
