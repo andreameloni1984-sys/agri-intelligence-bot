@@ -18,8 +18,8 @@ BLS_SERIES = {"cpi": "cpi", "ppi": "ppi", "nfp": "empsit"}
 EIA_TABLE = "https://ir.eia.gov/wpsr/table4.csv"
 DOL_PDF = "https://www.dol.gov/ui/data.pdf"
 FRED_TARGET = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFEDTARU"
-FRED_PAYEMS = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PAYEMS"
-FRED_ICSA = "https://fred.stlouisfed.org/series/ICSA"
+FRED_PAYEMS = "https://alfred.stlouisfed.org/series?seid=PAYEMS"
+FRED_ICSA = "https://alfred.stlouisfed.org/series?seid=ICSA"
 # Serie FRED per le uscite con variazione mensile: titolo e «core» (None se non c'è).
 FRED_INDEXES = {"cpi": ("CPIAUCSL", "CPILFESL"), "ppi": ("PPIFIS", None), "pce": ("PCEPI", "PCEPILFE")}
 # Pagina dati EIA (stesso ente della tabella WPSR): riserva per le scorte settimanali.
@@ -254,7 +254,12 @@ def parse_pce(html, day, url):
 
 
 def _fred(series, day):
-    return download(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd={day - timedelta(days=400)}").text
+    """Serie come l'ha pubblicata FRED il giorno dell'uscita (ALFRED), non la versione revisionata di oggi.
+
+    Il BLS rivede il mese precedente a ogni uscita: la riserva deve riportare la stessa cifra del titolo.
+    """
+    return download(f"https://alfred.stlouisfed.org/graph/alfredgraph.csv?id={series}"
+                    f"&vintage_date={day.isoformat()}&cosd={day - timedelta(days=400)}").text
 
 
 def _fred_rows(content):
@@ -294,7 +299,8 @@ def _mom_pct(rows):
 def parse_fred_payems(content, day):
     """Variazione degli occupati non agricoli (PAYEMS, in migliaia): livello del mese meno quello prima.
 
-    Revisioni incluse: la stessa cifra del titolo BLS. Vale solo se l'ultimo dato è del mese atteso.
+    Dati alla data di uscita (ALFRED): revisione del mese precedente inclusa, come nel titolo BLS.
+    Vale solo se l'ultimo dato è del mese atteso.
     """
     rows = _reference_rows(_fred_rows(content), day)
     if rows is None:
@@ -363,7 +369,7 @@ def _backup_release(kind, day, event):
     core_rows = _reference_rows(_fred_rows(_fred(core_id, day)), day) if core_id else None
     if core_rows is not None:
         actual["core_mom_pct"] = _mom_pct(core_rows)[0]
-    return Release(actual, f"https://fred.stlouisfed.org/series/{headline_id}", previous)
+    return Release(actual, f"https://alfred.stlouisfed.org/series?seid={headline_id}", previous)
 
 
 def _primary_release(event, preliminary=False):
@@ -403,7 +409,10 @@ def _primary_release(event, preliminary=False):
 
 
 def fetch_release(event, preliminary=False):
-    """Fonte ufficiale; se non è pronta, la riserva FRED (mai prima dell'uscita)."""
+    """Fonte ufficiale; se non è pronta, la riserva ALFRED alla data di uscita (mai prima dell'uscita).
+
+    Se ALFRED non risponde, nessuna riserva: meglio aspettare che usare dati già revisionati.
+    """
     release = _primary_release(event, preliminary)
     if release is not None or preliminary:
         return release

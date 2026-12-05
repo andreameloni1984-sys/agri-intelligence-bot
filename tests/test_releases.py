@@ -154,6 +154,44 @@ class FredPayrollsFallbackTests(unittest.TestCase):
         self.assertIsNone(parse_fred_payems(csv, date(2026, 12, 4)))
 
 
+class AlfredVintageTests(unittest.TestCase):
+    """Riserva alla data di uscita (ALFRED, vintage_date): ottobre 2026 come pubblicato il 6 novembre."""
+
+    CSV_NOV_6 = """observation_date,PAYEMS_20261106
+2026-08-01,159068
+2026-09-01,159128
+2026-10-01,159293
+"""
+
+    def test_october_release_day_vintage_matches_bls_first_print(self):
+        from oracle.releases import parse_fred_payems
+        release = parse_fred_payems(self.CSV_NOV_6, date(2026, 11, 6))
+        self.assertEqual(release.actual, {"payrolls": 165000})   # BLS 6 nov: +165.000 per ottobre
+        self.assertEqual(release.previous, {"payrolls": 60000})  # BLS 6 nov: +60.000 per settembre
+
+    def test_fallback_request_pins_the_release_day(self):
+        from unittest.mock import patch
+        from oracle import releases
+        with patch("oracle.releases.download") as download:
+            download.return_value.text = self.CSV_NOV_6
+            releases._fred("PAYEMS", date(2026, 11, 6))
+        url = download.call_args[0][0]
+        self.assertTrue(url.startswith("https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=PAYEMS"))
+        self.assertIn("vintage_date=2026-11-06", url)
+
+    def test_no_fallback_to_revised_fred_when_alfred_fails(self):
+        from unittest.mock import patch
+        from oracle import releases
+        event = {"id": "e1", "event": "Employment Situation", "date_utc": "2026-11-06T13:30:00+00:00"}
+        with patch("oracle.releases._primary_release", return_value=None), \
+                patch("oracle.releases.download", side_effect=OSError("alfred down")):
+            self.assertIsNone(releases.fetch_release(event))
+        with patch("oracle.releases._primary_release", return_value=None), \
+                patch("oracle.releases.download") as download:
+            download.return_value.text = self.CSV_NOV_6
+            self.assertIsNotNone(releases.fetch_release(event))  # controllo: con ALFRED la riserva esce
+
+
 class NovemberFlatPayrollsTests(unittest.TestCase):
     """Rapporto di novembre 2026 (4 dicembre): «was essentially unchanged in November (-6,000)»."""
 
