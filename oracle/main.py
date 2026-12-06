@@ -21,7 +21,7 @@ import json
 import logging
 import time
 
-from . import ecb, storage
+from . import ecb, eurozone, storage
 from .analysis import UNKNOWN, interpret
 from .calendar import fetch_economic_calendar
 from .consensus import forexfactory_week
@@ -205,26 +205,26 @@ def _fred_series():
         return None
 
 
-def _ecb_week_rows(now, dry_run):
-    """Feed ForexFactory della settimana, letto una sola volta a settimana per le decisioni BCE."""
-    year, week, _ = now.isocalendar()
-    marker = f"{year}-W{week:02d}"
-    if storage.load("ecb_week") == marker:
+def _week_rows(now, dry_run):
+    """Feed ForexFactory della settimana, letto una sola volta a settimana (BCE e area euro)."""
+    year, number, _ = now.isocalendar()
+    marker = f"{year}-W{number:02d}"
+    if storage.load("ff_week_read") == marker:
         return []
     rows = forexfactory_week(now)
     if not dry_run:
-        storage.save("ecb_week", marker)
+        storage.save("ff_week_read", marker)
     return rows
 
 
-def _ecb_observation(now, dry_run):
+def _ecb_observation(now, dry_run, week=None):
     """Osservazione senza segnale delle decisioni BCE sui tassi; restituisce il prossimo controllo.
 
     Il feed ForexFactory copre solo la settimana in corso: le decisioni viste restano nello
     storage finché l'esito è letto o il termine è scaduto.
     """
     pending = storage.load("ecb_pending", {})
-    for item in ecb.decisions(_ecb_week_rows(now, dry_run)):
+    for item in ecb.decisions(_week_rows(now, dry_run) if week is None else week):
         pending.setdefault(item["id"], item)
     series = None
     next_due = None
@@ -258,6 +258,29 @@ def _ecb_observation(now, dry_run):
         del pending[key]
     if not dry_run:
         storage.save("ecb_pending", pending)
+    return next_due
+
+
+def _eurozone_preview(now, dry_run, week=None):
+    """Anteprima (consenso e precedente) dell'inflazione flash dell'area euro; restituisce il prossimo controllo."""
+    pending = storage.load("eu_pending", {})
+    for item in eurozone.previews(_week_rows(now, dry_run) if week is None else week):
+        pending.setdefault(item["id"], item)
+    next_due = None
+    for key, item in list(pending.items()):
+        stamp = datetime.fromisoformat(item["stamp"])
+        if now >= stamp:
+            del pending[key]
+            continue
+        if now < stamp - PRE_WINDOW:
+            next_due = min(filter(None, (next_due, stamp - PRE_WINDOW)))
+            continue
+        delivery = _deliver({"id": key}, "preview", eurozone.preview_text(item), item, now, dry_run)
+        logging.info("[EU] id=%s telegram=%s", key, delivery)
+        wake = now + timedelta(seconds=30) if delivery == "retry" else stamp
+        next_due = min(filter(None, (next_due, wake)))
+    if not dry_run:
+        storage.save("eu_pending", pending)
     return next_due
 
 
@@ -343,12 +366,23 @@ def main(now=None, dry_run=False):
         elif now < stamp + POST_WINDOW + LATE_CHECK_LIMIT:
             _alert_if_unread(event, now, dry_run)
     try:
-        ecb_due = _ecb_observation(now, dry_run)
+        week = _week_rows(now, dry_run)
+    except Exception:
+        logging.exception("[FF] week read error")
+        week = []
+    try:
+        ecb_due = _ecb_observation(now, dry_run, week)
     except Exception:
         logging.exception("[ECB] observation error")
         ecb_due = None
-    if ecb_due:
-        next_check = min(next_check, ecb_due)
+    try:
+        eu_due = _eurozone_preview(now, dry_run, week)
+    except Exception:
+        logging.exception("[EU] preview error")
+        eu_due = None
+    for due in (ecb_due, eu_due):
+        if due:
+            next_check = min(next_check, due)
     try:
         reminder_due = _close_reminders(now, dry_run)
     except Exception:
