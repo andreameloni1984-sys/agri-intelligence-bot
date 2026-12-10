@@ -8,15 +8,16 @@ from oracle import ig, ig_trade, storage
 
 NOW = datetime(2026, 12, 10, 14, 0, tzinfo=timezone.utc)
 GOLD_LEVEL = {"price": 3700.0, "stop_dist": 10.0, "target_dist": 20.0}
+GOLD_INFO = {"status": "TRADEABLE", "bid": 3701.0, "offer": 3702.0, "value_of_one_pip": 1.0,
+             "margin_factor_pct": 5.0, "min_deal_size": 0.1, "min_stop_distance": 1.0}
 
 
 class FakeClient:
-    def __init__(self, info=None, positions=None, confirm=None, transactions=None):
-        self.info = info or {"status": "TRADEABLE", "bid": 3701.0, "offer": 3702.0,
-                             "value_of_one_pip": 1.0, "margin_factor_pct": 5.0,
-                             "min_deal_size": 0.1, "min_stop_distance": 1.0}
+    def __init__(self, info=None, positions=None, confirm=None, transactions=None, confirm_error=False):
+        self.info = info or GOLD_INFO
         self._positions = positions or []
         self.confirm_result = confirm or {"dealStatus": "ACCEPTED", "dealId": "DIAAAA"}
+        self.confirm_error = confirm_error
         self._transactions = transactions or []
         self.opened, self.closed = [], []
 
@@ -28,6 +29,8 @@ class FakeClient:
         return body["dealReference"]
 
     def confirm(self, reference):
+        if self.confirm_error:
+            raise ig.IGError("conferma non ancora disponibile")
         return self.confirm_result
 
     def positions(self):
@@ -42,7 +45,7 @@ class FakeClient:
 
 
 class SizingTests(unittest.TestCase):
-    def test_gold_fits_the_quarter_of_the_pool(self):
+    def test_gold_fits_the_budget(self):
         size, margin = ig_trade.plan_size(50, 3702.5, 1.0, 5, 0.1, 1.17)
         self.assertEqual(size, 0.3)
         self.assertAlmostEqual(margin, 47.5, places=1)
@@ -63,19 +66,9 @@ class SizingTests(unittest.TestCase):
         gold = ig_trade.MARKETS["Gold"]
         self.assertEqual(ig_trade.distances({"stop_dist": 10.0, "target_dist": 20.0}, gold), (10.0, 20.0))
 
-    def test_levels_are_on_the_right_side_for_short(self):
-        self.assertEqual(ig_trade.levels_in_price({"price": 100, "stop_dist": 2, "target_dist": 4}, "LONG"),
-                         (98.0, 104.0))
-        self.assertEqual(ig_trade.levels_in_price({"price": 100, "stop_dist": 2, "target_dist": 4}, "SHORT"),
-                         (102.0, 96.0))
-
-
-class PriceGuardTests(unittest.TestCase):
-    def test_far_from_the_signal_is_refused(self):
-        self.assertFalse(ig_trade.price_matches(3717.0, GOLD_LEVEL, ig_trade.MARKETS["Gold"]))
-
-    def test_close_to_the_signal_is_accepted(self):
-        self.assertTrue(ig_trade.price_matches(3703.0, GOLD_LEVEL, ig_trade.MARKETS["Gold"]))
+    def test_free_capital_excludes_open_margins(self):
+        trades = [{"margin_eur": 47.5}, {"margin_eur": 10.0}]
+        self.assertAlmostEqual(ig_trade.free_eur(200.0, trades), 142.5)
 
 
 class ParseTests(unittest.TestCase):
@@ -89,7 +82,7 @@ class ParseTests(unittest.TestCase):
         self.assertIsNone(ig_trade.parse_eur(None))
 
 
-class OpenTests(unittest.TestCase):
+class _Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.patches = [patch("oracle.storage.DB_PATH", os.path.join(self.tmp.name, "t.sqlite3")),
@@ -103,9 +96,11 @@ class OpenTests(unittest.TestCase):
             p.stop()
         self.tmp.cleanup()
 
-    def test_opens_a_buy_with_stop_and_target_and_saves_state(self):
+
+class OpenTests(_Base):
+    def test_long_is_a_buy_with_stop_and_target_distances(self):
         client = FakeClient()
-        opened, text = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 200.0, NOW)
+        opened, text, margin, state = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 50.0, NOW)
         self.assertTrue(opened, text)
         body = client.opened[0]
         self.assertEqual(body["direction"], "BUY")
@@ -113,87 +108,145 @@ class OpenTests(unittest.TestCase):
         self.assertTrue(body["forceOpen"])
         self.assertFalse(body["guaranteedStop"])
         self.assertEqual((body["stopDistance"], body["limitDistance"]), (10.0, 20.0))
-        self.assertEqual(storage.load(ig_trade.STATE_KEY)["dealId"], "DIAAAA")
+        self.assertEqual(state["dealId"], "DIAAAA")
+        self.assertEqual(state["entry_ig"], 3701.5)
 
-    def test_rejected_order_clears_state(self):
+    def test_short_is_a_sell(self):
+        client = FakeClient()
+        opened, _, _, state = ig_trade._open(client, "Gold", "SHORT", GOLD_LEVEL, 50.0, NOW)
+        self.assertTrue(opened)
+        self.assertEqual(client.opened[0]["direction"], "SELL")
+        self.assertEqual(state["direction"], "SELL")
+
+    def test_entry_is_the_ig_price_not_the_signal_price(self):
+        far = dict(GOLD_INFO, bid=3600.0, offer=3601.0)
+        client = FakeClient(info=far)
+        opened, _, _, state = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 50.0, NOW)
+        self.assertTrue(opened)
+        self.assertEqual(state["entry_ig"], 3600.5)
+        self.assertEqual(state["signal_price"], 3700.0)
+
+    def test_rejected_order_is_not_recorded(self):
         client = FakeClient(confirm={"dealStatus": "REJECTED", "reason": "MARKET_CLOSED"})
-        opened, _ = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 200.0, NOW)
+        opened, text, margin, state = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 50.0, NOW)
         self.assertFalse(opened)
-        self.assertIsNone(storage.load(ig_trade.STATE_KEY))
+        self.assertIsNone(state)
+        self.assertIn("rifiutato", text)
 
-    def test_market_not_tradeable_is_skipped(self):
-        client = FakeClient(info={"status": "EDITS_ONLY", "bid": 1, "offer": 1,
-                                  "value_of_one_pip": 1, "margin_factor_pct": 5,
-                                  "min_deal_size": 0.1, "min_stop_distance": 1})
-        opened, text = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 200.0, NOW)
+    def test_missing_confirmation_keeps_the_position_for_maintain(self):
+        client = FakeClient(confirm_error=True)
+        opened, _, _, state = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 50.0, NOW)
+        self.assertTrue(opened)
+        self.assertIsNone(state["dealId"])
+
+    def test_market_not_tradeable_is_reported(self):
+        client = FakeClient(info=dict(GOLD_INFO, status="EDITS_ONLY"))
+        opened, text, _, _ = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 50.0, NOW)
         self.assertFalse(opened)
         self.assertIn("non negoziabile", text)
         self.assertEqual(client.opened, [])
 
-    def test_stale_price_is_skipped(self):
-        client = FakeClient(info={"status": "TRADEABLE", "bid": 3600.0, "offer": 3601.0,
-                                  "value_of_one_pip": 1.0, "margin_factor_pct": 5.0,
-                                  "min_deal_size": 0.1, "min_stop_distance": 1.0})
-        opened, text = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 200.0, NOW)
-        self.assertFalse(opened)
-        self.assertIn("lontano", text)
-
-    def test_budget_below_minimum_size_is_skipped(self):
-        client = FakeClient(info={"status": "TRADEABLE", "bid": 3701.0, "offer": 3702.0,
-                                  "value_of_one_pip": 10.0, "margin_factor_pct": 10.0,
-                                  "min_deal_size": 1.0, "min_stop_distance": 1.0})
-        opened, text = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 200.0, NOW)
+    def test_budget_below_minimum_size_is_reported(self):
+        client = FakeClient(info=dict(GOLD_INFO, value_of_one_pip=10.0, margin_factor_pct=10.0,
+                                      min_deal_size=1.0))
+        opened, text, _, _ = ig_trade._open(client, "Gold", "LONG", GOLD_LEVEL, 50.0, NOW)
         self.assertFalse(opened)
         self.assertIn("taglia minima", text)
 
 
-class MaintainTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.patches = [patch("oracle.storage.DB_PATH", os.path.join(self.tmp.name, "t.sqlite3")),
-                        patch("oracle.ig_trade._say")]
-        for p in self.patches:
-            p.start()
-        storage.save(ig_trade.STATE_KEY, {
-            "asset": "Gold", "epic": "CS.D.CFEGOLD.CEB.IP", "direction": "BUY", "size": 0.3,
-            "dealReference": "STL1", "dealId": "DIAAAA", "opened_at": NOW.isoformat()})
+class OnSignalTests(_Base):
+    def test_every_signal_opens_and_the_second_uses_the_free_capital(self):
+        client = FakeClient()
+        levels = {"Gold": GOLD_LEVEL,
+                  "WTI": {"price": 81.0, "stop_dist": 0.8, "target_dist": 1.6}}
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.on_signal("EVT1", {"Gold": "LONG", "WTI": "SHORT"}, levels, NOW)
+        self.assertEqual([b["epic"] for b in client.opened], ["CS.D.CFEGOLD.CEB.IP", "CC.D.CL.UEB.IP"])
+        self.assertEqual(client.opened[1]["direction"], "SELL")
+        trades = storage.load(ig_trade.TRADES_KEY)
+        self.assertEqual(len(trades), 2)
+        # Il secondo ordine usa il 25% del capitale libero, cioè meno del primo.
+        self.assertLess(trades[1]["margin_eur"], 50.0)
 
-    def tearDown(self):
-        for p in self.patches:
-            p.stop()
-        self.tmp.cleanup()
+    def test_no_position_limit_blocks_a_new_signal(self):
+        storage.save(ig_trade.TRADES_KEY, [{"asset": "Gold", "epic": "CS.D.CFEGOLD.CEB.IP",
+                                            "direction": "BUY", "size": 0.3, "margin_eur": 47.5,
+                                            "dealId": "OLD", "opened_at": NOW.isoformat(),
+                                            "dealReference": "STLOLD"}])
+        client = FakeClient(positions=[{"dealId": "OLD", "epic": "CS.D.CFEGOLD.CEB.IP"}])
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.on_signal("EVT2", {"Gold": "LONG"}, {"Gold": GOLD_LEVEL}, NOW)
+        self.assertEqual(len(client.opened), 1)
+        self.assertEqual(len(storage.load(ig_trade.TRADES_KEY)), 2)
+
+    def test_no_signal_means_no_order(self):
+        client = FakeClient()
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.on_signal("EVT3", {"Gold": "NEUTRAL"}, {}, NOW)
+        self.assertEqual(client.opened, [])
+
+
+class MaintainTests(_Base):
+    def setUp(self):
+        super().setUp()
+        storage.save(ig_trade.TRADES_KEY, [{
+            "asset": "Gold", "epic": "CS.D.CFEGOLD.CEB.IP", "direction": "BUY", "size": 0.3,
+            "margin_eur": 47.5, "dealReference": "STL1", "dealId": "DIAAAA",
+            "opened_at": NOW.isoformat()}])
+
+    def _run(self, client, minutes):
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.maintain(NOW + timedelta(minutes=minutes))
 
     def test_closes_after_sixty_minutes_with_the_opposite_side(self):
         client = FakeClient(positions=[{"dealId": "DIAAAA", "epic": "CS.D.CFEGOLD.CEB.IP"}])
-        with patch("oracle.ig_trade._connect", return_value=client), \
-                patch("oracle.ig.config", return_value={}):
-            ig_trade.maintain(NOW + timedelta(minutes=61))
+        self._run(client, 61)
         self.assertEqual(client.closed, [{"dealId": "DIAAAA", "direction": "SELL",
                                           "size": 0.3, "orderType": "MARKET"}])
-        self.assertIsNone(storage.load(ig_trade.STATE_KEY))
+        self.assertEqual(storage.load(ig_trade.TRADES_KEY), [])
 
     def test_keeps_position_before_sixty_minutes(self):
         client = FakeClient(positions=[{"dealId": "DIAAAA", "epic": "CS.D.CFEGOLD.CEB.IP"}])
-        with patch("oracle.ig_trade._connect", return_value=client), \
-                patch("oracle.ig.config", return_value={}):
-            ig_trade.maintain(NOW + timedelta(minutes=30))
+        self._run(client, 30)
         self.assertEqual(client.closed, [])
-        self.assertIsNotNone(storage.load(ig_trade.STATE_KEY))
+        self.assertEqual(len(storage.load(ig_trade.TRADES_KEY)), 1)
 
     def test_position_gone_means_stop_or_target(self):
         client = FakeClient(positions=[])
-        with patch("oracle.ig_trade._connect", return_value=client), \
-                patch("oracle.ig.config", return_value={}):
-            ig_trade.maintain(NOW + timedelta(minutes=30))
-        self.assertIsNone(storage.load(ig_trade.STATE_KEY))
+        self._run(client, 30)
+        self.assertEqual(storage.load(ig_trade.TRADES_KEY), [])
         self.assertEqual(client.closed, [])
+
+    def test_each_trade_is_closed_by_its_own_deal_id(self):
+        storage.save(ig_trade.TRADES_KEY, [
+            {"asset": "Gold", "epic": "CS.D.CFEGOLD.CEB.IP", "direction": "BUY", "size": 0.3,
+             "margin_eur": 47.5, "dealReference": "A", "dealId": "D1", "opened_at": NOW.isoformat()},
+            {"asset": "WTI", "epic": "CC.D.CL.UEB.IP", "direction": "SELL", "size": 0.07,
+             "margin_eur": 48.0, "dealReference": "B", "dealId": "D2",
+             "opened_at": (NOW + timedelta(minutes=20)).isoformat()}])
+        client = FakeClient(positions=[{"dealId": "D1", "epic": "CS.D.CFEGOLD.CEB.IP"},
+                                       {"dealId": "D2", "epic": "CC.D.CL.UEB.IP"}])
+        self._run(client, 61)
+        self.assertEqual([c["dealId"] for c in client.closed], ["D1"])
+        self.assertEqual([t["dealId"] for t in storage.load(ig_trade.TRADES_KEY)], ["D2"])
+
+    def test_missing_deal_id_is_recovered_from_confirmation(self):
+        storage.save(ig_trade.TRADES_KEY, [{
+            "asset": "Gold", "epic": "CS.D.CFEGOLD.CEB.IP", "direction": "BUY", "size": 0.3,
+            "margin_eur": 47.5, "dealReference": "STL9", "dealId": None,
+            "opened_at": NOW.isoformat()}])
+        client = FakeClient(positions=[{"dealId": "DIAAAA", "epic": "CS.D.CFEGOLD.CEB.IP"}])
+        self._run(client, 10)
+        self.assertEqual(storage.load(ig_trade.TRADES_KEY)[0]["dealId"], "DIAAAA")
 
     def test_throttled_to_five_minutes(self):
         client = FakeClient(positions=[{"dealId": "DIAAAA", "epic": "CS.D.CFEGOLD.CEB.IP"}])
-        with patch("oracle.ig_trade._connect", return_value=client), \
-                patch("oracle.ig.config", return_value={}):
-            ig_trade.maintain(NOW + timedelta(minutes=10))
-            ig_trade.maintain(NOW + timedelta(minutes=11))
+        self._run(client, 10)
+        self._run(client, 11)
         self.assertEqual(client.closed, [])
 
     def test_disabled_without_config_does_nothing(self):
@@ -203,16 +256,7 @@ class MaintainTests(unittest.TestCase):
         connect.assert_not_called()
 
 
-class LedgerTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.patch = patch("oracle.storage.DB_PATH", os.path.join(self.tmp.name, "t.sqlite3"))
-        self.patch.start()
-
-    def tearDown(self):
-        self.patch.stop()
-        self.tmp.cleanup()
-
+class LedgerTests(_Base):
     def test_counts_closed_trades_once_and_ignores_cash_and_old_rows(self):
         rows = [
             {"reference": "A", "cashTransaction": False, "dateUtc": "2026-12-10T15:00:00",

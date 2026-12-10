@@ -1,14 +1,14 @@
-"""Segnali di Stella Rossa sul conto DEMO IG, con le stesse regole di Gagarin.
+"""Segnali di Stella Rossa eseguiti sul conto DEMO IG: ogni segnale apre una posizione.
 
-Regole approvate:
-* Pool = 200 EUR base più i risultati chiusi su IG. Ogni operazione usa il 25% del pool
-  come margine.
-* Una sola posizione alla volta su tutto il conto.
-* Uscita: stop e target sul server IG; se nessuno dei due scatta entro 60 minuti,
-  chiusura a mercato dal bot.
-* Strumenti: quelli del calendario con un epic IG verificato. Un segnale non viene
-  eseguito se il margine minimo IG supera il budget, se il prezzo IG è lontano dal
-  livello del segnale o se il mercato non è negoziabile. Ogni scarto è scritto su Telegram.
+Regole:
+* Capitale = 200 EUR più i risultati chiusi su IG. Ogni nuova operazione usa il 25% del
+  capitale ancora libero, cioè non impegnato nei margini delle posizioni aperte.
+* LONG = acquisto, SHORT = vendita. Più posizioni possono restare aperte insieme.
+* Ingresso al prezzo IG del momento; stop e target sono le distanze del segnale, misurate
+  dal prezzo di ingresso. Stop e target stanno sul server IG.
+* Dopo 60 minuti, se nessuno dei due è scattato, il bot chiude la posizione a mercato.
+* Il mercato deve essere negoziabile secondo IG (orari di apertura); altrimenti il segnale
+  resta segnalato e l'ordine viene scritto su Telegram come non eseguito.
 
 Il modulo non apre nulla senza IG_TRADING=on e secret completi (vedi oracle/ig.py).
 """
@@ -27,9 +27,8 @@ from .notify import send_telegram
 BASE_EUR = 200.0
 STAKE_FRACTION = 0.25
 MAX_HOLD = timedelta(minutes=60)
-# Il prezzo IG deve stare entro questa frazione dello stop dal livello del segnale.
-STALE_FRACTION = 0.5
-STATE_KEY = "ig:open"
+PENDING_DEAL_AFTER = timedelta(minutes=5)
+TRADES_KEY = "ig:trades"
 LEDGER_KEY = "ig:ledger"
 MAINTAIN_KEY = "ig:last_maintain"
 MAINTAIN_EVERY = timedelta(minutes=5)
@@ -76,11 +75,6 @@ def distances(level, market):
     return round(level["stop_dist"] * market.factor, 2), round(level["target_dist"] * market.factor, 2)
 
 
-def price_matches(mid_ig, level, market):
-    """True se il prezzo IG, riportato nell'unità del segnale, è vicino al livello del segnale."""
-    return abs(mid_ig / market.factor - level["price"]) <= STALE_FRACTION * level["stop_dist"]
-
-
 def parse_eur(text):
     """Importo in EUR da una stringa IG tipo 'EUR 12.34' o '-EUR 3,50'. None se non è EUR."""
     raw = str(text or "").replace("−", "-")
@@ -91,13 +85,6 @@ def parse_eur(text):
         return None
     value = float(match.group(0).replace(",", "."))
     return -value if "-" in raw else value
-
-
-def levels_in_price(level, direction):
-    """Stop e target nell'unità del segnale (es. $ per oro), dal lato giusto della direzione."""
-    sign = 1 if direction == "LONG" else -1
-    return (round(level["price"] - sign * level["stop_dist"], 2),
-            round(level["price"] + sign * level["target_dist"], 2))
 
 
 def _utc(stamp: str) -> datetime | None:
@@ -126,9 +113,18 @@ def _connect(cfg):
     return client
 
 
+def _trades() -> list[dict]:
+    return storage.load(TRADES_KEY) or []
+
+
 def pool_eur(ledger=None):
     ledger = ledger if ledger is not None else storage.load(LEDGER_KEY) or {}
     return BASE_EUR + float(ledger.get("realized_eur", 0.0))
+
+
+def free_eur(pool, trades):
+    """Capitale non impegnato: pool meno i margini delle posizioni aperte."""
+    return pool - sum(float(t.get("margin_eur", 0.0)) for t in trades)
 
 
 def refresh_ledger(client, now):
@@ -154,86 +150,82 @@ def refresh_ledger(client, now):
     return ledger
 
 
-def _open(client, asset, direction, level, pool, now):
-    """Apre l'operazione se il segnale passa tutti i controlli. Restituisce (aperta, messaggio)."""
+def _open(client, asset, direction, level, budget, now):
+    """Apre l'operazione con il budget dato. Restituisce (aperta, testo, margine, stato)."""
     market = MARKETS[asset]
     info = client.market(market.epic)
     if info["status"] != "TRADEABLE":
-        return False, f"{asset}: mercato IG non negoziabile ({info['status']})"
+        return False, f"{asset} non negoziabile ora ({info['status']})", 0.0, None
     needed = ("bid", "offer", "value_of_one_pip", "margin_factor_pct", "min_deal_size")
     if any(info.get(key) is None for key in needed):
-        return False, f"{asset}: regole IG incomplete, nessun ordine"
-    mid = (info["bid"] + info["offer"]) / 2
-    if not price_matches(mid, level, market):
-        return False, (f"{asset}: prezzo IG {mid / market.factor:.2f} lontano dal segnale "
-                       f"{level['price']:.2f}")
+        return False, f"{asset}: regole IG incomplete", 0.0, None
     fx = eurusd()
     if not fx:
-        return False, f"{asset}: cambio EUR/USD non disponibile"
-    budget = pool * STAKE_FRACTION
+        return False, f"{asset}: cambio EUR/USD non disponibile", 0.0, None
+    mid = (info["bid"] + info["offer"]) / 2
     size, margin = plan_size(budget, mid, info["value_of_one_pip"], info["margin_factor_pct"],
                              info["min_deal_size"], fx)
     if size is None:
-        return False, (f"{asset}: taglia minima IG {info['min_deal_size']} richiede "
-                       f"{margin:.0f} €, budget {budget:.0f} €")
+        return False, (f"{asset}: taglia minima IG {info['min_deal_size']} richiede circa "
+                       f"{margin:.0f} €, budget {budget:.0f} €"), 0.0, None
     stop, target = distances(level, market)
     floor = info["min_stop_distance"] or 0
     if stop < floor or target < floor:
-        return False, f"{asset}: stop o target sotto la distanza minima IG ({floor})"
+        return False, f"{asset}: stop o target sotto la distanza minima IG ({floor})", 0.0, None
 
-    reference = "STL" + now.strftime("%y%m%d%H%M%S")
+    reference = "STL" + now.strftime("%y%m%d%H%M%S%f")[:15]
     side = "BUY" if direction == "LONG" else "SELL"
     body = {"currencyCode": market.currency, "dealReference": reference, "direction": side,
             "epic": market.epic, "expiry": market.expiry, "forceOpen": True,
             "guaranteedStop": False, "orderType": "MARKET", "size": size,
             "stopDistance": stop, "limitDistance": target}
     client.open_position(body)
-    # Salvo lo stato subito dopo l'ordine: se la conferma tarda, il bot ritrova la posizione.
     state = {"asset": asset, "epic": market.epic, "direction": side, "size": size,
-             "dealReference": reference, "dealId": None, "opened_at": now.isoformat()}
-    storage.save(STATE_KEY, state)
-    confirm = client.confirm(reference)
+             "margin_eur": round(margin, 2), "dealReference": reference, "dealId": None,
+             "entry_ig": round(mid / market.factor, 4), "signal_price": level["price"],
+             "opened_at": now.isoformat()}
+    try:
+        confirm = client.confirm(reference)
+    except ig.IGError:
+        # L'ordine è partito: se la conferma non arriva, maintain() recupera il dealId dopo.
+        confirm = {}
     if confirm.get("dealStatus") == "REJECTED":
-        storage.save(STATE_KEY, None)
-        return False, f"{asset}: ordine rifiutato ({confirm.get('reason') or 'motivo non indicato'})"
+        return False, f"{asset}: ordine rifiutato ({confirm.get('reason') or 'motivo non indicato'})", 0.0, None
     state["dealId"] = confirm.get("dealId")
-    storage.save(STATE_KEY, state)
-    stop_price, target_price = levels_in_price(level, direction)
-    return True, (f"{asset} {side} {size} a {mid / market.factor:.2f} IG; stop {stop_price:.2f}, "
-                  f"target {target_price:.2f} (prezzi del segnale); margine circa {margin:.1f} € "
-                  f"su budget {budget:.1f} €")
+    text = (f"{asset} {'acquisto' if side == 'BUY' else 'vendita'} {size} a {state['entry_ig']} IG; "
+            f"margine circa {margin:.1f} €")
+    return True, text, margin, state
 
 
 def on_signal(event_id, directions, levels, now):
-    """Chiamata dopo il messaggio di un segnale. Apre al massimo una posizione."""
+    """Chiamata dopo il messaggio di un segnale: apre una posizione per ogni asset con direzione."""
     cfg = _enabled()
     if cfg is None or not levels:
         return
     client = _connect(cfg)
     ledger = refresh_ledger(client, now)
-    if storage.load(STATE_KEY):
-        _say(f"segnale {event_id} non eseguito: c'è già una posizione aperta")
-        return
-    if client.positions():
-        _say(f"segnale {event_id} non eseguito: il conto ha già una posizione aperta")
-        return
-    pool = pool_eur(ledger)
-    reasons = []
+    trades = _trades()
+    free = free_eur(pool_eur(ledger), trades)
+    lines = []
     for asset in ORDER:
         direction = directions.get(asset)
         if asset not in levels or direction not in ("LONG", "SHORT"):
             continue
-        opened, text = _open(client, asset, direction, levels[asset], pool, now)
+        budget = free * STAKE_FRACTION
+        opened, text, margin, state = _open(client, asset, direction, levels[asset], budget, now)
         if opened:
-            _say(f"aperta (evento {event_id}): {text}. Pool {pool:.2f} €, uscita a 60 minuti.")
-            return
-        reasons.append(text)
-    if reasons:
-        _say(f"segnale {event_id} non eseguito: " + "; ".join(reasons))
+            trades.append(state)
+            storage.save(TRADES_KEY, trades)
+            free -= margin
+            lines.append("aperta: " + text)
+        else:
+            lines.append("non eseguita: " + text)
+    if lines:
+        _say(f"evento {event_id}; capitale libero {free:.0f} €. " + " | ".join(lines))
 
 
 def maintain(now):
-    """Chiude le posizioni scadute a 60 minuti e aggiorna il pool. Al massimo ogni 5 minuti."""
+    """Chiude a 60 minuti le posizioni aperte dal bot e aggiorna il capitale. Al massimo ogni 5 minuti."""
     cfg = _enabled()
     if cfg is None:
         return
@@ -242,23 +234,37 @@ def maintain(now):
         return
     storage.save(MAINTAIN_KEY, now.isoformat())
     client = _connect(cfg)
-    state = storage.load(STATE_KEY)
-    if state:
-        opened = _utc(state["opened_at"])
-        age = now - opened if opened else timedelta(0)
-        open_now = [p for p in client.positions() if p["epic"] == state["epic"]]
-        if state.get("dealId") is None and open_now:
-            state["dealId"] = open_now[0]["dealId"]
-            storage.save(STATE_KEY, state)
-        if not open_now:
-            if state.get("dealId") is not None or age > timedelta(minutes=5):
-                _say(f"{state['asset']}: posizione chiusa da stop o target")
-                storage.save(STATE_KEY, None)
-            # Senza dealId e con meno di 5 minuti, la posizione potrebbe non essere ancora visibile.
-        elif age >= MAX_HOLD:
-            close_side = "SELL" if state["direction"] == "BUY" else "BUY"
-            client.close_position({"dealId": state["dealId"], "direction": close_side,
-                                   "size": state["size"], "orderType": "MARKET"})
-            _say(f"{state['asset']}: chiusa a 60 minuti")
-            storage.save(STATE_KEY, None)
+    trades = _trades()
+    if trades:
+        open_deals = {p["dealId"] for p in client.positions()}
+        kept = []
+        for trade in trades:
+            age = now - (_utc(trade["opened_at"]) or now)
+            if trade.get("dealId") is None:
+                try:
+                    trade["dealId"] = client.confirm(trade["dealReference"]).get("dealId")
+                except ig.IGError:
+                    trade["dealId"] = None
+            if trade.get("dealId") is None:
+                if age > PENDING_DEAL_AFTER:
+                    _say(f"{trade['asset']}: ordine senza conferma, riga scartata")
+                else:
+                    kept.append(trade)
+                continue
+            if trade["dealId"] not in open_deals:
+                _say(f"{trade['asset']}: posizione chiusa da stop o target")
+                continue
+            if age >= MAX_HOLD:
+                close_side = "SELL" if trade["direction"] == "BUY" else "BUY"
+                try:
+                    client.close_position({"dealId": trade["dealId"], "direction": close_side,
+                                           "size": trade["size"], "orderType": "MARKET"})
+                except ig.IGError as exc:
+                    logging.error("[IG] chiusura fallita: %s", exc)
+                    kept.append(trade)
+                    continue
+                _say(f"{trade['asset']}: chiusa a 60 minuti")
+                continue
+            kept.append(trade)
+        storage.save(TRADES_KEY, kept)
     refresh_ledger(client, now)
