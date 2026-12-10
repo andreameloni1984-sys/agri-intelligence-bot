@@ -72,9 +72,10 @@ class FormatTests(unittest.TestCase):
         text = monthly.format_report("dicembre 2026", stats)
         self.assertIn("Stella Rossa, dicembre 2026", text)
         self.assertIn("Eventi conclusi: 2 (dato pubblicato: 100%).", text)
-        self.assertIn("1 corrette su 2 con esito (50%", text)
+        self.assertIn("Corrette 1 su 2 (50%", text)
+        self.assertIn("Chiamate dopo il dato (una per asset): 2, di cui con esito 2.", text)
         self.assertIn("+0,50 R", text)
-        self.assertIn("Previsione preliminare: nessuna valutata.", text)
+        self.assertIn("Previsione preliminare: nessuna chiamata con esito.", text)
         self.assertIn("Campione piccolo", text)
 
     def test_empty_month_has_no_division_errors(self):
@@ -94,7 +95,7 @@ class FormatTests(unittest.TestCase):
         }
         text = monthly.format_report("novembre 2026", empty_stats)
         self.assertIn("dato pubblicato: n.d.", text)
-        self.assertIn("nessun esito valutabile", text)
+        self.assertIn("Nessuna con esito", text)
         self.assertIn("Operazioni con stop e take profit: nessuna.", text)
 
 

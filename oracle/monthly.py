@@ -55,14 +55,16 @@ def _it(value: float, digits: int = 2) -> str:
 
 
 def _direction_line(dopo_dato: dict) -> str:
+    """Le voci contano chiamate (un asset per volta), non eventi: un evento può avere più asset."""
     correct, wrong = dopo_dato["corrette"], dopo_dato["errate"]
     n = correct + wrong
+    head = f"Chiamate dopo il dato (una per asset): {dopo_dato['valutate']}, di cui con esito {n}."
     if n == 0:
-        return (f"Direzione dopo il dato: nessun esito valutabile "
+        return (f"{head} Nessuna con esito "
                 f"(incerte {dopo_dato['incerte']}, senza prezzi {dopo_dato['prezzi_mancanti']}).")
     low, high = wilson(correct, n)
-    return (f"Direzione dopo il dato: {correct} corrette su {n} con esito "
-            f"({100 * correct / n:.0f}%, intervallo 95%: {100 * low:.0f}–{100 * high:.0f}%). "
+    return (f"{head} Corrette {correct} su {n} ({100 * correct / n:.0f}%, "
+            f"intervallo 95%: {100 * low:.0f}–{100 * high:.0f}%). "
             f"Errate {wrong}, incerte {dopo_dato['incerte']}, senza prezzi {dopo_dato['prezzi_mancanti']}.")
 
 
@@ -77,10 +79,11 @@ def _stops_line(calls: dict) -> str:
 
 
 def _preview_line(calls: dict) -> str:
-    n = calls["valutate"]
+    correct, wrong = calls["corrette"], calls["errate"]
+    n = correct + wrong
     if n == 0:
-        return "Previsione preliminare: nessuna valutata."
-    return (f"Previsione preliminare: {calls['corrette']} corrette su {n}, "
+        return "Previsione preliminare: nessuna chiamata con esito."
+    return (f"Previsione preliminare: {correct} corrette su {n} chiamate con esito, "
             f"risultato {_it(calls['con_stop_e_take_profit']['risultato_totale_R'])} R.")
 
 
@@ -95,6 +98,7 @@ def format_report(label: str, stats: dict) -> str:
         _stops_line(stats["dopo_dato"]),
         _preview_line(stats["previsione_preliminare"]),
         "Campione piccolo: non è ancora una conclusione. Le cifre vanno lette insieme all'intervallo.",
+        "Le chiamate dello stesso evento non sono indipendenti: contano come una sola osservazione per evento.",
     ])
 
 
