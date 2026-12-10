@@ -189,6 +189,12 @@ def parse_fomc(html, url):
                    notes=text[text.find("The Committee decided"):][:900])
 
 
+def _fomc_html(response):
+    """La Fed non dichiara il charset: requests lo leggerebbe come ISO-8859-1 e lo spazio stretto
+    (U+202F) tra «1/4» e «percentage point» diventerebbe caratteri sbagliati. Il comunicato è UTF-8."""
+    return response.content.decode("utf-8", errors="replace")
+
+
 def _fomc_page_summary(page):
     """Riassunto breve di una pagina Fed senza il testo atteso, per capire cosa è arrivato davvero."""
     title = re.search(r"<title>(.*?)</title>", page, re.I | re.S)
@@ -389,7 +395,7 @@ def _primary_release(event, preliminary=False):
             url = f"https://www.federalreserve.gov/newsevents/pressreleases/monetary{day:%Y%m%d}a.htm"
             if preliminary:
                 return None
-            page = download(url).text
+            page = _fomc_html(download(url))
             release = parse_fomc(page, url)
             if release is None:
                 # Pagina letta ma senza il testo della decisione: lo registriamo, altrimenti sembra "non ancora uscito".
