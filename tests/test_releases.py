@@ -276,3 +276,25 @@ class EiaBackupTests(unittest.TestCase):
     def test_newer_week_on_the_page_is_not_mistaken_for_the_release(self):
         from oracle.releases import parse_eia_dnav
         self.assertIsNone(parse_eia_dnav(self.snapshot_until("full"), date(2026, 11, 13)))
+
+
+class FomcDecisionTextTests(unittest.TestCase):
+    URL = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm"
+
+    def test_december_2026_raise_is_read_from_the_statement(self):
+        release = parse_fomc(text("fomc_2026-12-09.txt"), self.URL)
+        self.assertEqual(release.actual, {"upper_pct": 4.25, "lower_pct": 4.0})
+
+    def test_page_without_decision_text_is_logged_and_waits(self):
+        from unittest import mock
+        from oracle.releases import _primary_release
+        event = {"id": "FED:FOMC:2026-12-09", "event": "FOMC policy decision / statement (scheduled meeting day 2)",
+                 "date_utc": "2026-12-09T19:00:00+00:00", "url": self.URL}
+        blocked = "<html><head><title>Access Denied</title></head><body>Request blocked</body></html>"
+        with mock.patch("oracle.releases.download", return_value=mock.Mock(text=blocked)):
+            with self.assertLogs(level="INFO") as logs:
+                self.assertIsNone(_primary_release(event))
+        joined = "\n".join(logs.output)
+        self.assertIn("fomc page without decision text", joined)
+        self.assertIn("Access Denied", joined)
+        self.assertIn(f"len={len(blocked)}", joined)
