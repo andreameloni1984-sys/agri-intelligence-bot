@@ -1,0 +1,44 @@
+name: FOMC replay (sola lettura, nessun Telegram)
+# Verifica manuale: legge dal runner il comunicato FOMC indicato e stampa il risultato.
+# Non invia nulla su Telegram e non scrive nello stato del bot.
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Data della riunione FOMC (AAAA-MM-GG), es. 2026-12-09"
+        required: true
+        default: "2026-12-09"
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Lettura del comunicato
+        env:
+          REPLAY_DATE: ${{ inputs.date }}
+        run: |
+          python - <<'PY'
+          import logging, os
+          from datetime import datetime, timezone
+          logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+          from oracle.releases import fetch_release
+          day = os.environ["REPLAY_DATE"]
+          event = {"id": f"FED:FOMC:{day}",
+                   "event": "FOMC policy decision / statement (scheduled meeting day 2)",
+                   "date_utc": f"{day}T19:00:00+00:00",
+                   "url": f"https://www.federalreserve.gov/newsevents/pressreleases/monetary{day.replace('-', '')}a.htm"}
+          release = fetch_release(event)
+          if release is None:
+              print("RESULT: nessuna lettura (None)")
+          else:
+              print("RESULT actual:", release.actual)
+              print("RESULT previous:", release.previous)
+              print("RESULT url:", release.url)
+          PY
