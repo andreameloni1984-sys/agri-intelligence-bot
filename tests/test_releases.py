@@ -291,10 +291,32 @@ class FomcDecisionTextTests(unittest.TestCase):
         event = {"id": "FED:FOMC:2026-12-09", "event": "FOMC policy decision / statement (scheduled meeting day 2)",
                  "date_utc": "2026-12-09T19:00:00+00:00", "url": self.URL}
         blocked = "<html><head><title>Access Denied</title></head><body>Request blocked</body></html>"
-        with mock.patch("oracle.releases.download", return_value=mock.Mock(text=blocked)):
+        with mock.patch("oracle.releases.download", return_value=mock.Mock(content=blocked.encode("utf-8"))):
             with self.assertLogs(level="INFO") as logs:
                 self.assertIsNone(_primary_release(event))
         joined = "\n".join(logs.output)
         self.assertIn("fomc page without decision text", joined)
         self.assertIn("Access Denied", joined)
         self.assertIn(f"len={len(blocked)}", joined)
+
+
+class FomcEncodingTests(unittest.TestCase):
+    URL = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm"
+
+    class _Response:
+        def __init__(self, body):
+            self.content = body
+
+    def _body(self):
+        # Il comunicato usa uno spazio stretto (U+202F) tra «1/4» e «percentage point».
+        return text("fomc_2026-12-09.txt").replace("1/4 percentage", "1/4 percentage").encode("utf-8")
+
+    def test_utf8_body_with_narrow_space_is_read(self):
+        from oracle.releases import _fomc_html
+        release = parse_fomc(_fomc_html(self._Response(self._body())), self.URL)
+        self.assertEqual(release.actual, {"upper_pct": 4.25, "lower_pct": 4.0})
+
+    def test_latin1_decoding_loses_the_decision_text(self):
+        # È il difetto che ha fatto attendere il bot: decodificare come ISO-8859-1 rompe la frase.
+        latin1 = self._body().decode("iso-8859-1")
+        self.assertIsNone(parse_fomc(latin1, self.URL))
