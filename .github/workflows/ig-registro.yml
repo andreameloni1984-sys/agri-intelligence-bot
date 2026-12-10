@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Installa le dipendenze del calendario
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
       - name: Ripristina l'ultimo stato del calendario
         uses: actions/cache/restore@v4
         with:
