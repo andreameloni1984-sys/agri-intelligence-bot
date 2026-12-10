@@ -1,0 +1,37 @@
+name: Stella Rossa - registro IG (esportazione)
+# Solo manuale: prende il database di stato dell'ultima corsa del calendario e consegna
+# il registro IG come file da scaricare dalla pagina della corsa (artifact, 90 giorni).
+# Non scrive nel repo e non tocca il conto IG.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ripristina l'ultimo stato del calendario
+        uses: actions/cache/restore@v4
+        with:
+          path: data/oracle.sqlite3
+          key: stella-calendar-v1-export-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            stella-calendar-v1-
+      - name: Esporta il registro in JSON Lines
+        run: |
+          mkdir -p export
+          python -m oracle.ig_registro data/oracle.sqlite3 > export/ig_registro_stella.jsonl
+          echo "righe esportate: $(wc -l < export/ig_registro_stella.jsonl)"
+      - name: Consegna il file
+        uses: actions/upload-artifact@v4
+        with:
+          name: ig-registro-stella
+          path: export/ig_registro_stella.jsonl
+          retention-days: 90
