@@ -1,0 +1,52 @@
+name: Stella Rossa - riepilogo mensile del diario (Telegram)
+on:
+  schedule:
+    # Primo giorno del mese, 08:00 UTC: manda le cifre del mese precedente.
+    - cron: "0 8 1 * *"
+  workflow_dispatch:
+    inputs:
+      mese:
+        description: "Mese da riepilogare (AAAA-MM). Vuoto = mese precedente."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stella-rossa-riepilogo-mensile
+  cancel-in-progress: false
+
+jobs:
+  riepilogo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DB_PATH: data/oracle.sqlite3
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      MONTHLY_MONTH: ${{ inputs.mese }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Restore the journal written by the calendar workflow (read only)
+        uses: actions/cache/restore@v4
+        with:
+          path: data/oracle.sqlite3
+          key: stella-calendar-v1-riepilogo-${{ github.run_id }}
+          restore-keys: |
+            stella-calendar-v1-
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: Check Telegram configuration
+        run: |
+          test -n "$TELEGRAM_BOT_TOKEN" && test -n "$TELEGRAM_CHAT_ID" || {
+            echo "::error::Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID secrets"
+            exit 1
+          }
+      - name: Send the monthly summary
+        run: python -m oracle.monthly
