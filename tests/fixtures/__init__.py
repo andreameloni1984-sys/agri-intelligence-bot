@@ -1,4 +1,4 @@
-"""Official documents downloaded on 2026-11-21 (trimmed to the parts the parsers read)."""
+"""Official documents downloaded on 2026-11-21 and 2026-12-10 (trimmed to the parts the parsers read)."""
 from pathlib import Path
 
 ROOT = Path(__file__).parent

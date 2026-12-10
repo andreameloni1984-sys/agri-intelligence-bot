@@ -189,6 +189,13 @@ def parse_fomc(html, url):
                    notes=text[text.find("The Committee decided"):][:900])
 
 
+def _fomc_page_summary(page):
+    """Riassunto breve di una pagina Fed senza il testo atteso, per capire cosa è arrivato davvero."""
+    title = re.search(r"<title>(.*?)</title>", page, re.I | re.S)
+    preview = " ".join(_html_text(page).split())[:160]
+    return f"len={len(page)} title={(title.group(1).strip()[:80] if title else '-')!r} text={preview!r}"
+
+
 def _fed_prior(day):
     csv = download(f"{FRED_TARGET}&cosd={day - timedelta(days=7)}&coed={day - timedelta(days=1)}").text
     rows = [row.split(",") for row in csv.splitlines()[1:]]
@@ -382,7 +389,13 @@ def _primary_release(event, preliminary=False):
             url = f"https://www.federalreserve.gov/newsevents/pressreleases/monetary{day:%Y%m%d}a.htm"
             if preliminary:
                 return None
-            release = parse_fomc(download(url).text, url)
+            page = download(url).text
+            release = parse_fomc(page, url)
+            if release is None:
+                # Pagina letta ma senza il testo della decisione: lo registriamo, altrimenti sembra "non ancora uscito".
+                logging.info("[RELEASE] id=%s fomc page without decision text: %s",
+                             event["id"], _fomc_page_summary(page))
+                return None
             if release and not release.previous:
                 try:
                     release.previous = _fed_prior(day)
