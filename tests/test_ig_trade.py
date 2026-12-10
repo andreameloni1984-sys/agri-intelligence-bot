@@ -278,6 +278,84 @@ class LedgerTests(_Base):
         self.assertEqual(ig_trade.pool_eur(again), 202.0)
 
 
+class RegistryTests(_Base):
+    """Il registro conserva ogni valutazione, ordine, chiusura e movimento del conto."""
+
+    def _registry(self):
+        return storage.load(ig_trade.REGISTRY_KEY) or []
+
+    def test_every_decision_of_an_event_is_kept(self):
+        client = FakeClient()
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.on_signal("EVT9", {"Gold": "LONG", "WTI": "NEUTRAL"},
+                               {"Gold": GOLD_LEVEL, "WTI": GOLD_LEVEL}, NOW)
+        reg = self._registry()
+        self.assertEqual([r["tipo"] for r in reg if r["tipo"] == "evento"], ["evento"])
+        ordini = [r for r in reg if r["tipo"] == "ordine"]
+        self.assertEqual(len(ordini), 1)
+        self.assertEqual((ordini[0]["asset"], ordini[0]["esito"]), ("Gold", "aperta"))
+        self.assertEqual(ordini[0]["dealReference"], client.opened[0]["dealReference"])
+        valutazioni = {r["asset"]: r["esito"] for r in reg if r["tipo"] == "valutazione"}
+        self.assertEqual(valutazioni, {"WTI": "nessun segnale", "Brent": "nessun segnale",
+                                       "Copper": "nessun segnale"})
+
+    def test_skipped_order_keeps_the_reason(self):
+        client = FakeClient(info=dict(GOLD_INFO, status="EDITS_ONLY"))
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.on_signal("EVT10", {"Gold": "LONG"}, {"Gold": GOLD_LEVEL}, NOW)
+        ordine = [r for r in self._registry() if r["tipo"] == "ordine"][0]
+        self.assertEqual(ordine["esito"], "non eseguita")
+        self.assertIn("non negoziabile", ordine["motivo"])
+        self.assertEqual(client.opened, [])
+
+    def test_closure_by_stop_or_target_is_kept_with_its_entry(self):
+        storage.save(ig_trade.TRADES_KEY, [{
+            "asset": "Gold", "epic": "CS.D.CFEGOLD.CEB.IP", "direction": "BUY", "size": 0.3,
+            "margin_eur": 47.5, "dealReference": "STL1", "dealId": "DIAAAA",
+            "opened_at": NOW.isoformat(), "entry_ig": 3701.5}])
+        with patch("oracle.ig_trade._connect", return_value=FakeClient(positions=[])), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.maintain(NOW + timedelta(minutes=30))
+        chiusure = [r for r in self._registry() if r["tipo"] == "chiusura"]
+        self.assertEqual(len(chiusure), 1)
+        self.assertEqual((chiusure[0]["motivo"], chiusure[0]["dealId"], chiusure[0]["entry_ig"]),
+                         ("stop o target", "DIAAAA", 3701.5))
+
+    def test_sixty_minute_close_is_kept(self):
+        storage.save(ig_trade.TRADES_KEY, [{
+            "asset": "Gold", "epic": "CS.D.CFEGOLD.CEB.IP", "direction": "BUY", "size": 0.3,
+            "margin_eur": 47.5, "dealReference": "STL1", "dealId": "DIAAAA",
+            "opened_at": NOW.isoformat(), "entry_ig": 3701.5}])
+        client = FakeClient(positions=[{"dealId": "DIAAAA", "epic": "CS.D.CFEGOLD.CEB.IP"}])
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.maintain(NOW + timedelta(minutes=61))
+        chiusure = [r for r in self._registry() if r["tipo"] == "chiusura"]
+        self.assertEqual([c["motivo"] for c in chiusure], ["60 minuti"])
+        self.assertEqual(len(client.closed), 1)
+
+    def test_transactions_are_kept_once_and_cash_flows_too(self):
+        rows = [
+            {"reference": "A", "cashTransaction": False, "dateUtc": "2026-12-10T15:00:00",
+             "profitAndLoss": "EUR 3.20", "instrumentName": "Gold"},
+            {"reference": "B", "cashTransaction": True, "dateUtc": "2026-12-10T15:00:00",
+             "profitAndLoss": "EUR 100.00"},
+            {"reference": "C", "cashTransaction": False, "dateUtc": "2026-12-09T10:00:00",
+             "profitAndLoss": "EUR 50.00"},
+        ]
+        storage.save(ig_trade.LEDGER_KEY, {"started": "2026-12-10T14:00:00+00:00", "seen": [],
+                                           "realized_eur": 0.0})
+        client = FakeClient(transactions=rows)
+        ig_trade.refresh_ledger(client, NOW)
+        ig_trade.refresh_ledger(client, NOW)
+        reg = self._registry()
+        self.assertEqual([r["tipo"] for r in reg], ["transazione", "movimento_conto"])
+        self.assertEqual(reg[0]["riga"]["reference"], "A")
+        self.assertEqual(reg[0]["riga"]["instrumentName"], "Gold")
+
+
 class ConfigTests(unittest.TestCase):
     def test_off_unless_explicitly_on(self):
         self.assertIsNone(ig.config({}))

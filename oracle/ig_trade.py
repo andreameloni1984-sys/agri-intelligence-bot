@@ -30,6 +30,7 @@ MAX_HOLD = timedelta(minutes=60)
 PENDING_DEAL_AFTER = timedelta(minutes=5)
 TRADES_KEY = "ig:trades"
 LEDGER_KEY = "ig:ledger"
+REGISTRY_KEY = "ig:registro"
 MAINTAIN_KEY = "ig:last_maintain"
 MAINTAIN_EVERY = timedelta(minutes=5)
 
@@ -117,6 +118,29 @@ def _trades() -> list[dict]:
     return storage.load(TRADES_KEY) or []
 
 
+REGISTRY_FIELDS = ("reference", "dateUtc", "openDateUtc", "instrumentName", "period",
+                   "transactionType", "size", "openLevel", "closeLevel", "profitAndLoss",
+                   "currency", "cashTransaction")
+
+
+def _log(now, tipo, **campi):
+    """Registro di tutto ciò che il bot IG decide o osserva: valutazioni, ordini, chiusure, conto."""
+    registro = storage.load(REGISTRY_KEY) or []
+    registro.append({"quando": now.isoformat(), "tipo": tipo, **campi})
+    storage.save(REGISTRY_KEY, registro)
+
+
+def _riga(row):
+    return {campo: row.get(campo) for campo in REGISTRY_FIELDS}
+
+
+def _posizione(trade):
+    return {"asset": trade.get("asset"), "dealId": trade.get("dealId"),
+            "dealReference": trade.get("dealReference"), "direzione": trade.get("direction"),
+            "size": trade.get("size"), "margin_eur": trade.get("margin_eur"),
+            "entry_ig": trade.get("entry_ig"), "aperta_il": trade.get("opened_at")}
+
+
 def pool_eur(ledger=None):
     ledger = ledger if ledger is not None else storage.load(LEDGER_KEY) or {}
     return BASE_EUR + float(ledger.get("realized_eur", 0.0))
@@ -134,11 +158,14 @@ def refresh_ledger(client, now):
     seen = set(ledger["seen"])
     for row in client.transactions():
         reference = row.get("reference")
-        if not reference or reference in seen or row.get("cashTransaction"):
+        if not reference or reference in seen:
             continue
         seen.add(reference)
         when = _utc(row.get("dateUtc") or "")
         if started and when and when < started:
+            continue
+        _log(now, "movimento_conto" if row.get("cashTransaction") else "transazione", riga=_riga(row))
+        if row.get("cashTransaction"):
             continue
         profit = parse_eur(row.get("profitAndLoss"))
         if profit is None:
@@ -200,7 +227,10 @@ def _open(client, asset, direction, level, budget, now):
 def on_signal(event_id, directions, levels, now):
     """Chiamata dopo il messaggio di un segnale: apre una posizione per ogni asset con direzione."""
     cfg = _enabled()
-    if cfg is None or not levels:
+    if cfg is None:
+        return
+    _log(now, "evento", evento=event_id, direzioni=directions, livelli=levels or {})
+    if not levels:
         return
     client = _connect(cfg)
     ledger = refresh_ledger(client, now)
@@ -209,17 +239,26 @@ def on_signal(event_id, directions, levels, now):
     lines = []
     for asset in ORDER:
         direction = directions.get(asset)
-        if asset not in levels or direction not in ("LONG", "SHORT"):
+        if direction not in ("LONG", "SHORT"):
+            _log(now, "valutazione", evento=event_id, asset=asset, direzione=direction, esito="nessun segnale")
+            continue
+        if asset not in levels:
+            _log(now, "valutazione", evento=event_id, asset=asset, direzione=direction, esito="senza livelli")
             continue
         budget = free * STAKE_FRACTION
         opened, text, margin, state = _open(client, asset, direction, levels[asset], budget, now)
+        dati = {"evento": event_id, "asset": asset, "direzione": direction,
+                "capitale_libero_eur": round(free, 2), "budget_eur": round(budget, 2),
+                "livello_segnale": levels[asset]}
         if opened:
             trades.append(state)
             storage.save(TRADES_KEY, trades)
             free -= margin
             lines.append("aperta: " + text)
+            _log(now, "ordine", **{**dati, **_posizione(state), "esito": "aperta", "testo": text})
         else:
             lines.append("non eseguita: " + text)
+            _log(now, "ordine", **{**dati, "esito": "non eseguita", "motivo": text})
     if lines:
         _say(f"evento {event_id}; capitale libero {free:.0f} €. " + " | ".join(lines))
 
@@ -248,11 +287,13 @@ def maintain(now):
             if trade.get("dealId") is None:
                 if age > PENDING_DEAL_AFTER:
                     _say(f"{trade['asset']}: ordine senza conferma, riga scartata")
+                    _log(now, "ordine_senza_conferma", **_posizione(trade))
                 else:
                     kept.append(trade)
                 continue
             if trade["dealId"] not in open_deals:
                 _say(f"{trade['asset']}: posizione chiusa da stop o target")
+                _log(now, "chiusura", motivo="stop o target", **_posizione(trade))
                 continue
             if age >= MAX_HOLD:
                 close_side = "SELL" if trade["direction"] == "BUY" else "BUY"
@@ -261,9 +302,11 @@ def maintain(now):
                                            "size": trade["size"], "orderType": "MARKET"})
                 except ig.IGError as exc:
                     logging.error("[IG] chiusura fallita: %s", exc)
+                    _log(now, "errore_chiusura", errore=str(exc), **_posizione(trade))
                     kept.append(trade)
                     continue
                 _say(f"{trade['asset']}: chiusa a 60 minuti")
+                _log(now, "chiusura", motivo="60 minuti", **_posizione(trade))
                 continue
             kept.append(trade)
         storage.save(TRADES_KEY, kept)
