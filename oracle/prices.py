@@ -12,6 +12,9 @@ from . import net
 SYMBOLS = {"Gold": "GC=F", "Copper": "HG=F", "Platinum": "PL=F", "WTI": "CL=F", "Brent": "BZ=F",
            "Wheat": "ZW=F", "Corn": "ZC=F", "Soybeans": "ZS=F", "Bitcoin": "BTC-USD"}
 HORIZONS = (5, 15, 30, 60)
+# Tolleranza della barra a 1 minuto, sia per il prezzo di riferimento sia per i suoi orizzonti.
+# Con 3 minuti, il +60 mancava in quattro casi del 25 novembre per un buco di pochi minuti nei dati.
+PRICE_TOLERANCE_S = 600
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 
 
@@ -24,7 +27,7 @@ def minute_bars(symbol, start, end):
             if close is not None and close > 0]
 
 
-def price_at(bars, when, tolerance=180):
+def price_at(bars, when, tolerance=PRICE_TOLERANCE_S):
     """Last close at or before `when`, if it is no older than `tolerance` seconds."""
     target = when.timestamp()
     prior = [(stamp, close) for stamp, close in bars if stamp <= target]
@@ -56,7 +59,7 @@ def evaluate(directions, signal_at, levels=None):
         except Exception as exc:
             logging.warning("[PRICE] asset=%s error=%s", asset, type(exc).__name__)
             bars = []
-        path = {"signal": price_at(bars, signal_at, tolerance=600)}
+        path = {"signal": price_at(bars, signal_at)}
         for minutes in HORIZONS:
             path[f"{minutes}m"] = price_at(bars, signal_at + timedelta(minutes=minutes))
         result[asset] = {"direction": direction, "prices": path, "outcome": outcome(direction, path)}
