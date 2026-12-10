@@ -31,6 +31,7 @@ from .levels import plan as plan_levels
 from .analysis import OBSERVED, observations
 from .notify import format_message, send_telegram
 from .prices import HORIZONS, evaluate
+from . import ig_trade
 from .releases import fetch_release
 
 PRE_WINDOW = timedelta(minutes=30)
@@ -164,6 +165,11 @@ def _process(event, stamp, now, dry_run):
                  "revised": release.revised, "consensus": context.consensus,
                  "scenario": context.scenario, "scenario_source": context.scenario_source},
     }})
+    if phase == "published" and not dry_run:
+        try:
+            ig_trade.on_signal(event_id, analysis.directions, levels, now)
+        except Exception:
+            logging.exception("[IG] signal error id=%s", event_id)
     return None
 
 
@@ -344,6 +350,11 @@ def _weekly_report(now, dry_run):
 
 def main(now=None, dry_run=False):
     now = now or datetime.now(timezone.utc)
+    if not dry_run:
+        try:
+            ig_trade.maintain(now)
+        except Exception:
+            logging.exception("[IG] maintain error")
     events, next_check = _calendar(now)
     active = 0
     for event in events:

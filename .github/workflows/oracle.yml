@@ -25,6 +25,13 @@ jobs:
       DB_PATH: data/oracle.sqlite3
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      # Conto DEMO IG (mai live: il client rifiuta IG_ENV diverso da demo). Il trading
+      # resta spento se manca uno dei secret IG. Solo questo job apre ordini.
+      IG_TRADING: "on"
+      IG_ENV: demo
+      IG_API_KEY: ${{ secrets.IG_API_KEY }}
+      IG_USERNAME: ${{ secrets.IG_USERNAME }}
+      IG_PASSWORD: ${{ secrets.IG_PASSWORD }}
       # Contact e-mail sent only to BLS/DOL in the User-Agent (repository variable
       # STELLA_CONTACT_EMAIL). No generated fallback: BLS rejected it in testing.
       STELLA_CONTACT_EMAIL: ${{ vars.STELLA_CONTACT_EMAIL }}
