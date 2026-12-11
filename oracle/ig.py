@@ -119,6 +119,7 @@ class IGClient:
             "status": snapshot.get("marketStatus"),
             "bid": snapshot.get("bid"),
             "offer": snapshot.get("offer"),
+            "update_time": snapshot.get("updateTimeUTC") or snapshot.get("updateTime"),
             "value_of_one_pip": instrument.get("valueOfOnePip"),
             "margin_factor_pct": instrument.get("marginFactor")
             if instrument.get("marginFactorUnit", "PERCENTAGE") == "PERCENTAGE" else None,

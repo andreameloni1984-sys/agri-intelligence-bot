@@ -177,10 +177,15 @@ def refresh_ledger(client, now):
     return ledger
 
 
-def _open(client, asset, direction, level, budget, now):
+def _open(client, asset, direction, level, budget, now, registro=None):
     """Apre l'operazione con il budget dato. Restituisce (aperta, testo, margine, stato)."""
     market = MARKETS[asset]
     info = client.market(market.epic)
+    if registro is not None:
+        # Lo snapshot IG cambia in tempo reale: si registra quello letto per decidere l'ordine.
+        registro.update({"bid_ig": info.get("bid"), "offer_ig": info.get("offer"),
+                         "snapshot_ig_ora": info.get("update_time"), "letto_alle": now.isoformat(),
+                         "stato_mercato": info.get("status")})
     if info["status"] != "TRADEABLE":
         return False, f"{asset} non negoziabile ora ({info['status']})", 0.0, None
     needed = ("bid", "offer", "value_of_one_pip", "margin_factor_pct", "min_deal_size")
@@ -246,7 +251,8 @@ def on_signal(event_id, directions, levels, now):
             _log(now, "valutazione", evento=event_id, asset=asset, direzione=direction, esito="senza livelli")
             continue
         budget = free * STAKE_FRACTION
-        opened, text, margin, state = _open(client, asset, direction, levels[asset], budget, now)
+        snap = {}
+        opened, text, margin, state = _open(client, asset, direction, levels[asset], budget, now, registro=snap)
         dati = {"evento": event_id, "asset": asset, "direzione": direction,
                 "capitale_libero_eur": round(free, 2), "budget_eur": round(budget, 2),
                 "livello_segnale": levels[asset]}
@@ -255,10 +261,10 @@ def on_signal(event_id, directions, levels, now):
             storage.save(TRADES_KEY, trades)
             free -= margin
             lines.append("aperta: " + text)
-            _log(now, "ordine", **{**dati, **_posizione(state), "esito": "aperta", "testo": text})
+            _log(now, "ordine", **{**dati, **snap, **_posizione(state), "esito": "aperta", "testo": text})
         else:
             lines.append("non eseguita: " + text)
-            _log(now, "ordine", **{**dati, "esito": "non eseguita", "motivo": text})
+            _log(now, "ordine", **{**dati, **snap, "esito": "non eseguita", "motivo": text})
     if lines:
         _say(f"evento {event_id}; capitale libero {free:.0f} €. " + " | ".join(lines))
 

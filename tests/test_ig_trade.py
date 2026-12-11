@@ -296,6 +296,8 @@ class RegistryTests(_Base):
         self.assertEqual(len(ordini), 1)
         self.assertEqual((ordini[0]["asset"], ordini[0]["esito"]), ("Gold", "aperta"))
         self.assertEqual(ordini[0]["dealReference"], client.opened[0]["dealReference"])
+        self.assertEqual((ordini[0]["bid_ig"], ordini[0]["offer_ig"]), (3701.0, 3702.0))
+        self.assertIn("letto_alle", ordini[0])
         valutazioni = {r["asset"]: r["esito"] for r in reg if r["tipo"] == "valutazione"}
         self.assertEqual(valutazioni, {"WTI": "nessun segnale", "Brent": "nessun segnale",
                                        "Copper": "nessun segnale"})
