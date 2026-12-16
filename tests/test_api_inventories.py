@@ -140,7 +140,8 @@ class RunTests(unittest.TestCase):
         p.assert_called_once_with({"WTI": "LONG", "Brent": "LONG"})
         self.assertIn("🥇 WTI — ⬆️ LONG\n   💰 Entrata: circa 83,60 $\n   🛑 Stop loss: 82,40 $\n   🎯 Take profit: 86,00 $", message)
         self.assertIn("🥈 BRENT — ⬆️ LONG\n   💰 Entrata", message)
-        self.assertIn("Chiudi al più tardi dopo il dato ufficiale EIA", message)
+        self.assertIn("Uscita: stop loss o take profit, altrimenti dopo 60 minuti", message)
+        self.assertIn("Questo avviso non apre ordini", message)
 
     def test_direction_of(self):
         self.assertEqual(api.direction_of(-1.2, 1.0), "LONG")

@@ -223,8 +223,8 @@ def _with_levels(lines, levels):
                 direction = "LONG" if "LONG" in line else "SHORT"
                 out += level_lines(asset, direction, levels[asset])
     if levels:
-        out.append("⏱️ Chiudi al più tardi dopo il dato ufficiale EIA: se lo conferma puoi lasciar correre "
-                   "fino al take profit, se lo smentisce esci.")
+        out.append("⏱️ Uscita: stop loss o take profit, altrimenti dopo 60 minuti. Questo avviso non apre ordini: "
+                   "il dato EIA ufficiale può dare un segnale separato.")
     return out
 
 
