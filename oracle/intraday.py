@@ -313,7 +313,7 @@ def reserve_daily_signals(candidates, now: datetime | None = None, limit=MAX_DAI
 
 def format_signal(signal):
     direction_icon = "🟢" if signal["direction"] == "LONG" else "🔴"
-    return "\\n".join([
+    return "\n".join([
         "☭ STELLA ROSSA — INTRADAY 5–15",
         f"{direction_icon} {signal['instrument']} ({signal['symbol']}) — {signal['direction']}",
         f"Qualità tecnica: {signal['score']}/100",
