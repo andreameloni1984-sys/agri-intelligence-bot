@@ -37,7 +37,7 @@ class IndicatorTests(unittest.TestCase):
             {"low": 98.0, "high": 104.0},
             {"low": 99.5, "high": 102.0},
         ]
-        levels = intraday.trade_levels("LONG", 105.0, 2.0, bars)
+        levels = intraday.trade_levels("LONG", 105.0, 3.0, bars)
         self.assertEqual(levels["sl"], 98.0)
         self.assertEqual(levels["risk"], 7.0)
         self.assertEqual(levels["tp1"], 115.5)
@@ -49,7 +49,7 @@ class IndicatorTests(unittest.TestCase):
             {"low": 96.0, "high": 102.0},
             {"low": 98.0, "high": 101.5},
         ]
-        levels = intraday.trade_levels("SHORT", 95.0, 2.0, bars)
+        levels = intraday.trade_levels("SHORT", 95.0, 3.0, bars)
         self.assertEqual(levels["sl"], 102.0)
         self.assertEqual(levels["tp1"], 84.5)
         self.assertEqual(levels["tp2"], 81.0)
