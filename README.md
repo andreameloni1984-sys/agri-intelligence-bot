@@ -40,7 +40,7 @@ I test usano comunicati ufficiali reali (in `tests/fixtures`) e un replay comple
 
 ## INTRADAY 5–15 (PAPER ONLY)
 
-A separate multi-market scanner checks completed 5m/15m candles for commodities, equity indices and crypto, ranks technical setups, and sends at most three unique alerts per Europe/Rome day. It uses Yahoo Finance reference candles, calculates trigger entry, ATR/structure SL, TP1 (1.5R) and TP2 (2R), and never sends broker orders. Yahoo prices may be delayed and the broker spread must be checked manually.
+A separate multi-market scanner checks completed 5m/15m candles for commodities, equity indices, selected major FX pairs and crypto, ranks technical setups, and sends at most three unique alerts per Europe/Rome day. It uses Yahoo Finance reference candles, calculates trigger entry, ATR/structure SL, TP1 (1.5R) and TP2 (2R), and never sends broker orders. Yahoo prices may be delayed and the broker spread must be checked manually.
 
 - Details and limitations: [docs/intraday-5-15.md](docs/intraday-5-15.md)
 - Local dry run: `python -m oracle.intraday --dry-run`
