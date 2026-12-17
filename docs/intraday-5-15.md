@@ -7,9 +7,10 @@ submits an order and does not call IG, Capital.com, IBKR or any other broker.
 
 - Commodities: Gold, Copper, Platinum, WTI, Brent, Wheat, Corn, Soybeans.
 - Equity indices: Nasdaq 100 futures, S&P 500 futures, DAX 40 index, Dow futures.
+- Forex: USD/JPY, AUD/USD, USD/CAD, USD/CHF, NZD/USD.
 - Crypto: Bitcoin, Ethereum, Solana.
 
-Silver and EUR/USD / GBP/USD are excluded from this initial universe.
+Silver and EUR/USD / GBP/USD are excluded from this initial universe. Forex volume is often unavailable in Yahoo's feed, so the session reference may be an equal-weight price proxy rather than a true volume-weighted VWAP.
 
 ## Data and cadence
 
