@@ -36,3 +36,13 @@ Il feed opzionale `EVENT_CONTEXT_URL` riceve `GET ?event_id=<id>` e restituisce 
 | WASDE | `Wheat`, `Corn`, `Soybeans` come scorte finali USA in milioni di bushel. |
 
 I test usano comunicati ufficiali reali (in `tests/fixtures`) e un replay completo degli eventi EIA del 18/11/2026 e DOL del 19/11/2026. Verificano lettura dei dati, logica e funzionamento; non misurano le prestazioni previsionali, che emergono dal diario.
+
+
+## INTRADAY 5–15 (PAPER ONLY)
+
+A separate multi-market scanner checks completed 5m/15m candles for commodities, equity indices and crypto, ranks technical setups, and sends at most three unique alerts per Europe/Rome day. It uses Yahoo Finance reference candles, calculates trigger entry, ATR/structure SL, TP1 (1.5R) and TP2 (2R), and never sends broker orders. Yahoo prices may be delayed and the broker spread must be checked manually.
+
+- Details and limitations: [docs/intraday-5-15.md](docs/intraday-5-15.md)
+- Local dry run: `python -m oracle.intraday --dry-run`
+- Telegram scan: `python -m oracle.intraday --send`
+- Scheduled workflow: `.github/workflows/intraday-paper.yml` (every 5 minutes)
