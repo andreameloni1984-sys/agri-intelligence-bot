@@ -83,7 +83,8 @@ class OutcomeTests(unittest.TestCase):
 
     def test_evaluate_adds_tp_sl(self):
         bars = minutes(100, [1] * 30 + [25] * 31)
-        with patch("oracle.prices.minute_bars", return_value=bars):
+        # Patch sul punto di innesto reale di evaluate: senza, il test chiamava Yahoo e dipendeva dal mercato.
+        with patch("oracle.prices.minute_bars_with_source", return_value=(bars, "test")):
             result = evaluate({"Gold": "LONG"}, SIGNAL, {"Gold": self.level})
         self.assertEqual(result["Gold"]["tp_sl"]["exit"], "TP")
 

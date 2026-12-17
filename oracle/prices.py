@@ -25,6 +25,8 @@ PRICE_TOLERANCE_S = 600
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 CAPITAL_URL = "https://api-capital.backend-capital.com/api/v1"
 CAPITAL_EPICS = {"GC=F": "GOLD", "CL=F": "OIL_CRUDE", "BZ=F": "OIL_BRENT"}
+FONTE_CAPITAL = "Capital.com"
+FONTE_YAHOO = "Yahoo"
 _capital_session: dict[str, str] = {}
 
 
@@ -72,22 +74,39 @@ def capital_minute_bars(epic, start, end):
     return rows
 
 
-def minute_bars(symbol, start, end):
+def capital_configured():
+    return all(os.getenv(name, "").strip() for name in ("CAPITAL_API_KEY", "CAPITAL_IDENTIFIER", "CAPITAL_PASSWORD"))
+
+
+def minute_bars_with_source(symbol, start, end):
+    """Barre a 1 minuto e la fonte effettivamente usata (FONTE_CAPITAL o FONTE_YAHOO).
+
+    Il ripiego su Yahoo non è mai silenzioso: se Capital è configurato ma non copre la finestra,
+    o risponde con errore, lo si scrive nel log.
+    """
     epic = CAPITAL_EPICS.get(symbol)
     if epic:
         try:
             bars = capital_minute_bars(epic, start, end)
         except Exception as exc:   # Capital non deve bloccare la misura: si ripiega su Yahoo
-            logging.warning("[PRICE] capital symbol=%s error=%s", symbol, type(exc).__name__)
+            logging.warning("[PRICE] capital symbol=%s error=%s: ripiego su Yahoo", symbol, type(exc).__name__)
             bars = []
         if bars:
-            return bars
+            return bars, FONTE_CAPITAL
+        if capital_configured():
+            logging.warning("[PRICE] capital symbol=%s finestra %s-%s non coperta: ripiego su Yahoo",
+                            symbol, start.isoformat(), end.isoformat())
     chart = net.get(CHART_URL.format(symbol=symbol), timeout=10, params={
         "interval": "1m", "period1": int(start.timestamp()), "period2": int(end.timestamp())}).json()["chart"]
     result = chart["result"][0]
     closes = result["indicators"]["quote"][0]["close"]
-    return [(int(stamp), float(close)) for stamp, close in zip(result.get("timestamp") or [], closes)
+    bars = [(int(stamp), float(close)) for stamp, close in zip(result.get("timestamp") or [], closes)
             if close is not None and close > 0]
+    return bars, FONTE_YAHOO
+
+
+def minute_bars(symbol, start, end):
+    return minute_bars_with_source(symbol, start, end)[0]
 
 
 def price_at(bars, when, tolerance=PRICE_TOLERANCE_S):
@@ -117,15 +136,17 @@ def evaluate(directions, signal_at, levels=None):
         if direction not in {"LONG", "SHORT"} or asset not in SYMBOLS:
             continue
         try:
-            bars = minute_bars(SYMBOLS[asset], signal_at - timedelta(minutes=10),
-                               signal_at + timedelta(minutes=max(HORIZONS) + 5))
+            bars, fonte = minute_bars_with_source(SYMBOLS[asset], signal_at - timedelta(minutes=10),
+                                                  signal_at + timedelta(minutes=max(HORIZONS) + 5))
         except Exception as exc:
             logging.warning("[PRICE] asset=%s error=%s", asset, type(exc).__name__)
-            bars = []
+            bars, fonte = [], None
         path = {"signal": price_at(bars, signal_at)}
         for minutes in HORIZONS:
             path[f"{minutes}m"] = price_at(bars, signal_at + timedelta(minutes=minutes))
-        result[asset] = {"direction": direction, "prices": path, "outcome": outcome(direction, path)}
+        # La fonte resta nel registro: un confronto tra periodi va fatto solo a parità di fonte.
+        result[asset] = {"direction": direction, "prices": path, "outcome": outcome(direction, path),
+                         "fonte": fonte}
         if asset in levels:
             result[asset]["tp_sl"] = tp_sl_outcome(direction, levels[asset], bars, signal_at)
     return result
