@@ -188,6 +188,19 @@ class OnSignalTests(_Base):
             ig_trade.on_signal("EVT3", {"Gold": "NEUTRAL"}, {}, NOW)
         self.assertEqual(client.opened, [])
 
+    def test_same_event_is_never_opened_twice_even_after_the_position_closed(self):
+        with patch("oracle.ig_trade._connect", return_value=FakeClient()), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.on_signal("EVT4", {"Gold": "LONG"}, {"Gold": GOLD_LEVEL}, NOW)
+        # La posizione viene chiusa e tolta dalla lista dei trade aperti: il segnale non deve tornare.
+        storage.save(ig_trade.TRADES_KEY, [])
+        client = FakeClient()
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}):
+            ig_trade.on_signal("EVT4", {"Gold": "LONG"}, {"Gold": GOLD_LEVEL}, NOW)
+        self.assertEqual(client.opened, [])
+        self.assertIn("EVT4:Gold", storage.load(ig_trade.OPENED_KEY))
+
 
 class MaintainTests(_Base):
     def setUp(self):

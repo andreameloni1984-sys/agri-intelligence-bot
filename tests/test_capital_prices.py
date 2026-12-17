@@ -85,5 +85,40 @@ class MinuteBarsSourceTests(unittest.TestCase):
         capital.assert_not_called()
 
 
+class SourceAttributionTests(unittest.TestCase):
+    def test_source_is_capital_when_capital_covers_the_window(self):
+        capital_bars = [(int(START.timestamp()), 3601.0)]
+        with mock.patch.object(prices, "capital_minute_bars", return_value=capital_bars), \
+                mock.patch.object(prices.net, "get", side_effect=AssertionError("Yahoo non doveva servire")):
+            bars, fonte = prices.minute_bars_with_source("GC=F", START, END)
+        self.assertEqual((bars, fonte), (capital_bars, prices.FONTE_CAPITAL))
+
+    def test_uncovered_window_with_capital_configured_is_logged_and_marked_yahoo(self):
+        with mock.patch.dict(os.environ, CREDENTIALS, clear=True), \
+                mock.patch.object(prices, "capital_minute_bars", return_value=[]), \
+                mock.patch.object(prices.net, "get", return_value=Resp(yahoo_body([100.0]))), \
+                self.assertLogs(level="WARNING") as logs:
+            _, fonte = prices.minute_bars_with_source("CL=F", START, END)
+        self.assertEqual(fonte, prices.FONTE_YAHOO)
+        self.assertTrue(any("non coperta" in line for line in logs.output))
+
+    def test_missing_capital_credentials_fall_back_quietly(self):
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(prices, "capital_minute_bars", return_value=[]), \
+                mock.patch.object(prices.net, "get", return_value=Resp(yahoo_body([100.0]))), \
+                self.assertNoLogs(level="WARNING"):
+            _, fonte = prices.minute_bars_with_source("CL=F", START, END)
+        self.assertEqual(fonte, prices.FONTE_YAHOO)
+
+    def test_evaluate_records_the_source_per_asset(self):
+        capital_bars = [(int((START + timedelta(minutes=m)).timestamp()), 100.0 + m * 0.1)
+                        for m in range(0, 76)]
+        signal = START + timedelta(minutes=10)
+        with mock.patch.object(prices, "capital_minute_bars", return_value=capital_bars):
+            result = prices.evaluate({"Gold": "LONG"}, signal)
+        self.assertEqual(result["Gold"]["fonte"], prices.FONTE_CAPITAL)
+        self.assertEqual(result["Gold"]["outcome"], "CORRETTA")
+
+
 if __name__ == "__main__":
     unittest.main()

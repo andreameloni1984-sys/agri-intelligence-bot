@@ -29,6 +29,9 @@ STAKE_FRACTION = 0.25
 MAX_HOLD = timedelta(minutes=60)
 PENDING_DEAL_AFTER = timedelta(minutes=5)
 TRADES_KEY = "ig:trades"
+# Ogni coppia evento:asset già eseguita. Resta anche dopo la chiusura della posizione, così un
+# segnale non apre due volte lo stesso ordine se lo stato viene ricaricato da una copia vecchia.
+OPENED_KEY = "ig:segnali_eseguiti"
 LEDGER_KEY = "ig:ledger"
 REGISTRY_KEY = "ig:registro"
 MAINTAIN_KEY = "ig:last_maintain"
@@ -240,6 +243,7 @@ def on_signal(event_id, directions, levels, now):
     client = _connect(cfg)
     ledger = refresh_ledger(client, now)
     trades = _trades()
+    eseguiti = set(storage.load(OPENED_KEY) or [])
     free = free_eur(pool_eur(ledger), trades)
     lines = []
     for asset in ORDER:
@@ -250,6 +254,10 @@ def on_signal(event_id, directions, levels, now):
         if asset not in levels:
             _log(now, "valutazione", evento=event_id, asset=asset, direzione=direction, esito="senza livelli")
             continue
+        chiave = f"{event_id}:{asset}"
+        if chiave in eseguiti:
+            _log(now, "valutazione", evento=event_id, asset=asset, direzione=direction, esito="gia eseguito")
+            continue
         budget = free * STAKE_FRACTION
         snap = {}
         opened, text, margin, state = _open(client, asset, direction, levels[asset], budget, now, registro=snap)
@@ -259,6 +267,8 @@ def on_signal(event_id, directions, levels, now):
         if opened:
             trades.append(state)
             storage.save(TRADES_KEY, trades)
+            eseguiti.add(chiave)
+            storage.save(OPENED_KEY, sorted(eseguiti))
             free -= margin
             lines.append("aperta: " + text)
             _log(now, "ordine", **{**dati, **snap, **_posizione(state), "esito": "aperta", "testo": text})

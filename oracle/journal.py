@@ -15,7 +15,13 @@ def _calls(entries, phase, only=None):
     outcomes = [row["outcome"] for row in rows]
     correct, wrong = outcomes.count("CORRETTA"), outcomes.count("ERRATA")
     trades = [row["tp_sl"] for row in rows if row.get("tp_sl")]
+    # Le valutazioni fatte prima della registrazione della fonte non la hanno: si contano a parte, non si indovinano.
+    fonti = {}
+    for row in rows:
+        chiave = row.get("fonte") or "non_registrata"
+        fonti[chiave] = fonti.get(chiave, 0) + 1
     return {
+        "fonti_prezzi": fonti,
         "con_stop_e_take_profit": {
             "operazioni": len(trades),
             "take_profit": sum(t["exit"] == "TP" for t in trades),
