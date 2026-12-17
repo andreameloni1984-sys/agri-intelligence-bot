@@ -241,7 +241,10 @@ def analyse_instrument(name: str, symbol: str, now: datetime | None = None):
     vwap_value, vwap_label = session_vwap(one_minute, exchange_tz)
     if not atr_value or not vwap_value:
         raise ValueError("ATR/VWAP not available")
+    if age > MAX_BAR_AGE_SECONDS:
+        raise ValueError(f"Stale price data: last completed 5m candle is {age:.0f}s old")
 
+    current_price = one_minute[-1]["close"]
     candidates = []
     for direction in ("LONG", "SHORT"):
         score, components, strength, atr_pct = score_setup(
@@ -250,6 +253,10 @@ def analyse_instrument(name: str, symbol: str, now: datetime | None = None):
             continue
         trigger_pad = max(atr_value * 0.02, last["close"] * 0.00001)
         entry = last["high"] + trigger_pad if direction == "LONG" else last["low"] - trigger_pad
+        # Do not publish a trigger that the latest available 1m price has already crossed.
+        if (direction == "LONG" and current_price >= entry) or (
+                direction == "SHORT" and current_price <= entry):
+            continue
         levels = trade_levels(direction, entry, atr_value, bars5[-3:])
         if not levels:
             continue
@@ -258,6 +265,7 @@ def analyse_instrument(name: str, symbol: str, now: datetime | None = None):
             "score": score, "components": components, "entry": levels["entry"],
             "sl": levels["sl"], "tp1": levels["tp1"], "tp2": levels["tp2"],
             "risk": levels["risk"], "rsi": strength, "atr": atr_value,
+            "last_price": current_price,
             "atr_pct": atr_pct * 100, "vwap": vwap_value, "vwap_label": vwap_label,
             "bar_time": datetime.fromtimestamp(last["ts"] + 5 * 60, timezone.utc).isoformat(),
             "data_source": "Yahoo Finance · candele 1m aggregate",
@@ -323,7 +331,9 @@ def format_signal(signal):
         f"Take Profit 2: {signal['tp2']:.6g}",
         f"RSI 5m: {signal['rsi']:.1f} · ATR 5m: {signal['atr']:.6g}",
         f"{signal['vwap_label']}: {signal['vwap']:.6g}",
+        f"Ultimo prezzo disponibile: {signal['last_price']:.6g}",
         f"Conferma candela 5m: {signal['bar_time']}",
+        "Trigger valido solo fino alla chiusura della prossima candela 5m; annullare se non attivato.",
         "Spread: non verificabile sul feed gratuito — controllare bid/ask e costi sul broker.",
         "Segnale indicativo da dati Yahoo; verificare il prezzo CFD/contratto prima di agire.",
         "PAPER ONLY — nessun ordine viene inviato.",
