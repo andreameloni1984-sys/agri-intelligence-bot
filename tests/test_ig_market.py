@@ -51,5 +51,30 @@ class MarketParserTests(unittest.TestCase):
         self.assertGreater(margin, 0)
 
 
+class OrdineCompletoTests(unittest.TestCase):
+    """Percorso completo dell'ordine con la risposta IG in stringhe: dalla lettura del mercato all'invio."""
+
+    def test_ordine_oro_viene_inviato_con_taglia_e_distanze_numeriche(self):
+        from datetime import datetime, timezone
+        client = ig.IGClient({"base": "https://demo-api.ig.com/gateway/deal", "api_key": "k",
+                              "username": "u", "password": "p"}, http=mock.Mock())
+        livello = {"price": 3703.4, "stop_dist": 18.0, "target_dist": 36.0}
+        ora = datetime(2026, 12, 17, 13, 30, tzinfo=timezone.utc)
+        with mock.patch.object(client, "get", return_value=RISPOSTA_ORO), \
+                mock.patch.object(client, "open_position", return_value="REF1") as invio, \
+                mock.patch.object(client, "confirm",
+                                  return_value={"dealStatus": "ACCEPTED", "dealId": "D1", "level": "3701.5"}), \
+                mock.patch.object(ig_trade, "eurusd", return_value=1.07):
+            aperta, testo, margine, stato = ig_trade._open(client, "Gold", "SHORT", livello, 25.0, ora)
+        self.assertTrue(aperta, testo)
+        body = invio.call_args.args[0]
+        self.assertEqual(body["direction"], "SELL")
+        self.assertGreater(body["size"], 0)
+        self.assertEqual(body["stopDistance"], 18.0)
+        self.assertEqual(body["limitDistance"], 36.0)
+        self.assertEqual(stato["dealId"], "D1")
+        self.assertLessEqual(margine, 25.0)
+
+
 if __name__ == "__main__":
     unittest.main()
