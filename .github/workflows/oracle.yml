@@ -25,6 +25,10 @@ jobs:
       DB_PATH: data/oracle.sqlite3
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      # Capital.com (conto reale, sola lettura): prima fonte dei prezzi del registro; se manca si usa Yahoo
+      CAPITAL_API_KEY: ${{ secrets.CAPITAL_API_KEY }}
+      CAPITAL_IDENTIFIER: ${{ secrets.CAPITAL_IDENTIFIER }}
+      CAPITAL_PASSWORD: ${{ secrets.CAPITAL_PASSWORD }}
       # Conto DEMO IG (mai live: il client rifiuta IG_ENV diverso da demo). Il trading
       # resta spento se manca uno dei secret IG. Solo questo job apre ordini.
       IG_TRADING: "on"
