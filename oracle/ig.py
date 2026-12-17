@@ -23,6 +23,20 @@ REQUIRED_SECRETS = ("IG_API_KEY", "IG_USERNAME", "IG_PASSWORD")
 TIMEOUT = 20
 
 
+def numero(valore):
+    """IG restituisce spesso i numeri come stringhe ("1", "5.0"): qui diventano float, altrimenti None.
+
+    Senza questa conversione una moltiplicazione prezzo * valueOfOnePip solleva TypeError e
+    nessun ordine viene inviato (è successo il 17 dicembre 2026 su un segnale dell'oro).
+    """
+    if valore is None or isinstance(valore, bool):
+        return None
+    try:
+        return float(valore)
+    except (TypeError, ValueError):
+        return None
+
+
 class IGError(RuntimeError):
     """Risposta IG non valida o configurazione non ammessa. Il messaggio non contiene credenziali."""
 
@@ -117,14 +131,14 @@ class IGClient:
 
         return {
             "status": snapshot.get("marketStatus"),
-            "bid": snapshot.get("bid"),
-            "offer": snapshot.get("offer"),
+            "bid": numero(snapshot.get("bid")),
+            "offer": numero(snapshot.get("offer")),
             "update_time": snapshot.get("updateTimeUTC") or snapshot.get("updateTime"),
-            "value_of_one_pip": instrument.get("valueOfOnePip"),
-            "margin_factor_pct": instrument.get("marginFactor")
+            "value_of_one_pip": numero(instrument.get("valueOfOnePip")),
+            "margin_factor_pct": numero(instrument.get("marginFactor"))
             if instrument.get("marginFactorUnit", "PERCENTAGE") == "PERCENTAGE" else None,
-            "min_deal_size": value(rules.get("minDealSize")),
-            "min_stop_distance": value(rules.get("minNormalStopOrLimitDistance")),
+            "min_deal_size": numero(value(rules.get("minDealSize"))),
+            "min_stop_distance": numero(value(rules.get("minNormalStopOrLimitDistance"))),
         }
 
     def open_position(self, body: dict) -> str:
