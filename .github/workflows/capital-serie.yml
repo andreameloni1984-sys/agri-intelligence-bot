@@ -39,6 +39,9 @@ jobs:
                   r = requests.get(f"{prices.CAPITAL_URL}/prices/{epic}", headers=hdr, timeout=20, params={
                       "resolution": "MINUTE", "max": 1000,
                       "from": t.strftime("%Y-%m-%dT%H:%M:%S"), "to": t2.strftime("%Y-%m-%dT%H:%M:%S")})
+                  if r.status_code == 404:   # nessuna candela in questa finestra (weekend o chiusura)
+                      t = t2
+                      continue
                   r.raise_for_status()
                   for c in r.json().get("prices", []):
                       cl = c.get("closePrice") or {}
