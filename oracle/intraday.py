@@ -10,7 +10,6 @@ import argparse
 from datetime import datetime, timezone
 import json
 import logging
-import math
 from zoneinfo import ZoneInfo
 
 from . import net, storage
@@ -48,7 +47,7 @@ def fetch_one_minute(symbol: str):
     response = net.get(
         CHART_URL.format(symbol=symbol),
         timeout=15,
-        params={"range": "1d", "interval": "1m", "includePrePost": "true"},
+        params={"range": "5d", "interval": "1m", "includePrePost": "true"},
     ).json()
     chart = response.get("chart", {})
     if chart.get("error"):
@@ -314,7 +313,7 @@ def reserve_daily_signals(candidates, now: datetime | None = None, limit=MAX_DAI
 
 def format_signal(signal):
     direction_icon = "🟢" if signal["direction"] == "LONG" else "🔴"
-    return "\n".join([
+    return "\\n".join([
         "☭ STELLA ROSSA — INTRADAY 5–15",
         f"{direction_icon} {signal['instrument']} ({signal['symbol']}) — {signal['direction']}",
         f"Qualità tecnica: {signal['score']}/100",
