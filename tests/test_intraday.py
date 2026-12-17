@@ -8,6 +8,12 @@ from oracle import intraday
 
 
 class IndicatorTests(unittest.TestCase):
+    def test_watchlist_has_twenty_instruments_and_respects_exclusions(self):
+        self.assertEqual(len(intraday.INSTRUMENTS), 20)
+        self.assertNotIn("ARGENTO", intraday.INSTRUMENTS)
+        self.assertNotIn("EUR/USD", intraday.INSTRUMENTS)
+        self.assertNotIn("GBP/USD", intraday.INSTRUMENTS)
+
     def test_ema_is_aligned_and_seeded_by_simple_average(self):
         values = list(range(1, 11))
         result = intraday.ema(values, 3)
