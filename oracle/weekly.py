@@ -16,14 +16,19 @@ def _calls_line(c):
             + (f" ({pct:.0f}% delle direzioni nette)".replace(".", ",") if pct is not None else ""))
 
 
-def _trades_line(c):
+def _trades_lines(c):
+    from .journal import COSTO_RT_PCT
     t = c["con_stop_e_take_profit"]
     if not t["operazioni"]:
-        return None
-    return (f"Con stop e take profit: {t['operazioni']} operazioni · ✅ {t['take_profit']} take profit · "
-            f"❌ {t['stop_loss']} stop · ⏱️ {t['chiuse_a_60_minuti']} chiuse a 60 min · "
-            f"totale {t['risultato_totale_R']:+.1f}R".replace(".", ",")
-            + (f" ({_eur(t['risultato_totale_eur'])})" if t["risultato_totale_eur"] else ""))
+        return []
+    lines = [f"Uscite simulate: {t['operazioni']} · ✅ {t['take_profit']} take profit · "
+             f"❌ {t['stop_loss']} stop · ⏱️ {t['chiuse_a_60_minuti']} chiuse a 60 min (non sono take profit)",
+             f"Risultato lordo: {t['risultato_totale_R']:+.1f}R".replace(".", ",")
+             + (f" ({_eur(t['risultato_totale_eur'])})" if t["risultato_totale_eur"] else "")]
+    if t["operazioni_con_costo"]:
+        lines.append((f"Dopo costo stimato {COSTO_RT_PCT:g}% a operazione (su {t['operazioni_con_costo']} con dati completi): "
+                      f"{t['risultato_netto_stimato_R']:+.1f}R").replace(".", ","))
+    return lines
 
 
 def message(entries, now):
@@ -33,17 +38,13 @@ def message(entries, now):
     lines = ["☭ КРАСНАЯ ЗВЕЗДА ★ — pagellino dati USA", "",
              f"📅 Questa settimana: {w['eventi_conclusi']} dati seguiti, {w['eventi_con_direzione_dopo_dato']} con una direzione",
              f"• Direzione dopo 30-60 minuti: {_calls_line(w['dopo_dato'])}"]
-    tl = _trades_line(w["dopo_dato"])
-    if tl:
-        lines.append("• " + tl)
+    lines += ["• " + line for line in _trades_lines(w["dopo_dato"])]
     btc = w["bitcoin_in_osservazione"]
     if btc["valutate"]:
         lines.append(f"• 🪙 Bitcoin in osservazione: {_calls_line(btc)}")
     lines += ["", f"📊 Da quando è attivo: {a['eventi_conclusi']} dati, {a['eventi_con_direzione_dopo_dato']} con direzione",
               f"• Direzione: {_calls_line(a['dopo_dato'])}"]
-    tl = _trades_line(a["dopo_dato"])
-    if tl:
-        lines.append("• " + tl)
+    lines += ["• " + line for line in _trades_lines(a["dopo_dato"])]
     if a["bitcoin_in_osservazione"]["valutate"]:
         lines.append(f"• 🪙 Bitcoin in osservazione: {_calls_line(a['bitcoin_in_osservazione'])}")
     lines += ["", "«Giusta» = prezzo dalla parte indicata sia dopo 30 sia dopo 60 minuti. "

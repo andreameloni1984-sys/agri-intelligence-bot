@@ -22,6 +22,24 @@ class WeeklyTests(unittest.TestCase):
         self.assertIn("✅ 1 take profit · ❌ 1 stop", text)
         self.assertIn("+1,0R (+4,00 €)", text)
         self.assertIn("🪙 Bitcoin in osservazione: 1 giuste", text)
+        self.assertIn("Uscite simulate: 2", text)
+        self.assertNotIn("Con stop e take profit", text)
+
+    def test_uscita_a_60_minuti_con_costo_stimato(self):
+        entry = {"event_time": "2026-12-03T13:30:00+00:00", "published": {
+            "directions": {"Gold": "LONG"}, "delivery": "delivered", "delay_s": 30,
+            "levels": {"Gold": {"stop_dist": 10.0, "target_dist": 20.0, "price": 2000.0}},
+            "evaluation": {"Gold": {"outcome": "CORRETTA",
+                                    "tp_sl": {"entry": 2000.0, "exit": "60 MIN", "exit_price": 2005.0, "r": 0.5}}}}}
+        text = weekly.message([entry], FRI)
+        self.assertIn("⏱️ 1 chiuse a 60 min (non sono take profit)", text)
+        self.assertIn("Risultato lordo: +0,5R", text)
+        # costo = 0,05% di 2000 = 1,0 € sulla distanza di stop 10 -> 0,1 R; netto 0,4 R
+        self.assertIn("Dopo costo stimato 0,05% a operazione (su 1 con dati completi): +0,4R", text)
+
+    def test_senza_livelli_niente_costo(self):
+        text = weekly.message([ENTRY], FRI)
+        self.assertNotIn("Dopo costo stimato", text)
 
     def test_due_friday_evening_once(self):
         self.assertTrue(weekly.due(FRI, None)[0])

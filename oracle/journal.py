@@ -7,14 +7,27 @@ from .analysis import OBSERVED
 from .main import POST_WINDOW
 
 
+# Stima dello spread andata e ritorno, in % del prezzo di entrata: ordine di grandezza, da sostituire con lo spread IG reale.
+COSTO_RT_PCT = 0.05
+
+
 def _calls(entries, phase, only=None):
     """only=None: segnali veri (esclusi gli strumenti in osservazione); only="Bitcoin": solo quello."""
-    rows = [row for entry in entries
-            for asset, row in entry.get(phase, {}).get("evaluation", {}).items()
-            if isinstance(row, dict) and ((asset == only) if only else asset not in OBSERVED)]
+    rows, livelli = [], []
+    for entry in entries:
+        levels = (entry.get(phase, {}).get("levels") or {})
+        for asset, row in entry.get(phase, {}).get("evaluation", {}).items():
+            if isinstance(row, dict) and ((asset == only) if only else asset not in OBSERVED):
+                rows.append(row)
+                livelli.append(levels.get(asset) or {})
     outcomes = [row["outcome"] for row in rows]
     correct, wrong = outcomes.count("CORRETTA"), outcomes.count("ERRATA")
     trades = [row["tp_sl"] for row in rows if row.get("tp_sl")]
+    # Costo stimato in R per operazione: spread / distanza dello stop. Senza livelli registrati non si stima.
+    costi = []
+    for row, lv in zip(rows, livelli):
+        if row.get("tp_sl") and lv.get("stop_dist") and row["tp_sl"].get("entry"):
+            costi.append((row["tp_sl"], COSTO_RT_PCT / 100 * row["tp_sl"]["entry"] / lv["stop_dist"]))
     # Le valutazioni fatte prima della registrazione della fonte non la hanno: si contano a parte, non si indovinano.
     fonti = {}
     for row in rows:
@@ -29,6 +42,8 @@ def _calls(entries, phase, only=None):
             "chiuse_a_60_minuti": sum(t["exit"] == "60 MIN" for t in trades),
             "risultato_totale_R": round(sum(t["r"] for t in trades), 2),
             "risultato_totale_eur": round(sum(t.get("eur", 0) for t in trades), 2),
+            "operazioni_con_costo": len(costi),
+            "risultato_netto_stimato_R": round(sum(t["r"] - c for t, c in costi), 2),
         },
         "valutate": len(outcomes), "corrette": correct, "errate": wrong,
         "incerte": outcomes.count("INCERTA"), "prezzi_mancanti": outcomes.count("PREZZI MANCANTI"),
