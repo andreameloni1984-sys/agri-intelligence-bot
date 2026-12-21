@@ -40,12 +40,15 @@ def _fase(phase):
     return "previsione" if phase == "preliminary" else "dopo il dato"
 
 
-def _riga(r, esito_key):
+def _riga(r, esito_key, dopo=None):
     from .analysis import OBSERVED
     from .horizon import event_label
     tag = " (osservazione)" if r["asset"] in OBSERVED else ""
     esito = ESITO_TESTO.get(esito_key, "⏳ in corso")
-    return f"• {event_label(r['event_id'], r['when'])} · {_fase(r['phase'])} · {r['asset']} {r['direction']}{tag} → {esito}"
+    riga = f"• {event_label(r['event_id'], r['when'])} · {_fase(r['phase'])} · {r['asset']} {r['direction']}{tag} → {esito}"
+    if dopo is not None:
+        riga += f" · giorno dopo {ESITO_TESTO.get(dopo, '⏳ in corso')}"
+    return riga
 
 
 def _conteggio(rows, esito_di):
@@ -58,10 +61,10 @@ def _conteggio(rows, esito_di):
             f"{len(esiti) - giuste - sbagliate - incerte} senza prezzo")
 
 
-def _sezione(rows, esito_di, vuoto):
+def _sezione(rows, esito_di, vuoto, dopo_di=None):
     if not rows:
         return [vuoto]
-    out = [_riga(r, esito_di(r)) for r in rows[:MAX_RIGHE]]
+    out = [_riga(r, esito_di(r), dopo_di(r) if dopo_di else None) for r in rows[:MAX_RIGHE]]
     if len(rows) > MAX_RIGHE:
         out.append(f"… altri {len(rows) - MAX_RIGHE} nel diario")
     conteggio = _conteggio(rows, esito_di)
@@ -71,7 +74,7 @@ def _sezione(rows, esito_di, vuoto):
 
 
 def message(entries, now, fetch=None):
-    from .horizon import daily_closes, one_month_rows, signal_rows
+    from .horizon import daily_closes, one_month_rows, week_rows
     from .journal import stats
     fetch = fetch or daily_closes
     week = [e for e in entries if now - datetime.fromisoformat(e["event_time"]) <= timedelta(days=7)]
@@ -88,14 +91,15 @@ def message(entries, now, fetch=None):
     lines += ["• " + line for line in _trades_lines(a["dopo_dato"])]
     if a["bitcoin_in_osservazione"]["valutate"]:
         lines.append(f"• 🪙 Bitcoin in osservazione: {_calls_line(a['bitcoin_in_osservazione'])}")
-    settimana = sorted((r for r in signal_rows(entries) if now - r["when"] <= timedelta(days=7)),
-                       key=lambda r: (r["when"], r["phase"]))
+    settimana = sorted(week_rows(entries, now, fetch=fetch), key=lambda r: (r["when"], r["phase"]))
     maturi = sorted(one_month_rows(entries, now, fetch=fetch), key=lambda r: (r["when"], r["phase"]))
-    lines += ["", "🧾 Segnali della settimana (esito a 60 minuti):"]
-    lines += _sezione(settimana, lambda r: r["outcome"], "nessun segnale con direzione questa settimana")
+    lines += ["", "🧾 Segnali della settimana (esito a 60 minuti e giorno dopo):"]
+    lines += _sezione(settimana, lambda r: r["outcome"], "nessun segnale con direzione questa settimana",
+                      dopo_di=lambda r: r["giorno_dopo"]["outcome"])
     lines += ["", "🧾 Segnali di un mese fa (esito a un mese):"]
     lines += _sezione(maturi, lambda r: r["mese"]["outcome"], "nessun segnale maturo questa settimana")
     lines += ["", "«Giusta» = prezzo dalla parte indicata sia dopo 30 sia dopo 60 minuti. "
+              "Giorno dopo: chiusura del giorno di borsa successivo, se già conclusa. "
               "A un mese: chiusura giornaliera del primo giorno utile dopo 30 giorni, rispetto al prezzo del segnale. "
               "Servono almeno 30 segnali per un giudizio affidabile.", "PAPER ONLY"]
     return "\n".join(lines)

@@ -53,11 +53,30 @@ class WeeklyTests(unittest.TestCase):
         now = datetime(2026, 12, 20, 20, 30, tzinfo=timezone.utc)
         fetch = lambda symbol, start, end: [(date(2026, 12, 15), 4100.0)]  # noqa: E731
         text = weekly.message(entries, now, fetch=fetch)
-        self.assertIn("🧾 Segnali della settimana (esito a 60 minuti):", text)
+        self.assertIn("🧾 Segnali della settimana (esito a 60 minuti e giorno dopo):", text)
         self.assertIn("🧾 Segnali di un mese fa (esito a un mese):", text)
         self.assertIn("EIA WPSR 15/11 · dopo il dato · Gold LONG → ✅ giusta", text)     # verdetto a un mese, non a 60 min
         self.assertIn("EIA WPSR 15/11 · previsione · Gold SHORT → ❌ sbagliata", text)   # previsione preliminare
         self.assertIn("nessun segnale con direzione questa settimana", text)
+
+    def test_giorno_dopo_nella_settimana(self):
+        from datetime import date
+
+        def voce(direction):
+            evaluation = {"Gold": {"direction": direction, "outcome": "CORRETTA", "prices": {"signal": 4000.0}}}
+            item = {"directions": {"Gold": direction}, "delivery": "delivered", "delay_s": 30, "evaluation": evaluation}
+            return {"event_id": "EIA:WPSR:2026-12-18", "event_time": "2026-12-18T13:30:00+00:00", "published": item}
+
+        now = datetime(2026, 12, 20, 20, 30, tzinfo=timezone.utc)   # domenica: lunedì 21 non ancora chiuso
+        fetch = lambda symbol, start, end: [(date(2026, 12, 21), 4100.0)]  # noqa: E731
+        text = weekly.message([voce("LONG")], now, fetch=fetch)
+        self.assertIn("EIA WPSR 18/12 · dopo il dato · Gold LONG → ✅ giusta · giorno dopo ⏳ in corso", text)
+        # lunedì già chiuso: il giorno dopo diventa un verdetto
+        now = datetime(2026, 12, 22, 9, 0, tzinfo=timezone.utc)
+        text = weekly.message([voce("LONG")], now, fetch=fetch)
+        self.assertIn("EIA WPSR 18/12 · dopo il dato · Gold LONG → ✅ giusta · giorno dopo ✅ giusta", text)
+        text = weekly.message([voce("SHORT")], now, fetch=fetch)
+        self.assertIn("Gold SHORT → ✅ giusta · giorno dopo ❌ sbagliata", text)
 
     def test_due_friday_evening_once(self):
         self.assertTrue(weekly.due(FRI, None)[0])

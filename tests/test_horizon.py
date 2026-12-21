@@ -46,6 +46,24 @@ class HorizonTests(unittest.TestCase):
         fasi = [r["phase"] for r in horizon.signal_rows(entries)]
         self.assertEqual(sorted(fasi), ["preliminary", "published"])
 
+    def test_giorno_dopo_solo_se_gia_chiuso(self):
+        # segnale venerdì 18/12, giorno dopo lunedì 21/12
+        signal_at = datetime(2026, 12, 18, 13, 30, tzinfo=timezone.utc)
+        lunedi = [(date(2026, 12, 21), 4100.0)]
+        self.assertEqual(horizon.next_day_verdict("LONG", 4000.0, signal_at, lunedi, date(2026, 12, 22))["outcome"],
+                         "CORRETTA")
+        self.assertEqual(horizon.next_day_verdict("SHORT", 4000.0, signal_at, lunedi, date(2026, 12, 22))["outcome"],
+                         "ERRATA")
+        # lunedì ancora in corso: la barra del 21 non è chiusa
+        self.assertEqual(horizon.next_day_verdict("LONG", 4000.0, signal_at, lunedi, date(2026, 12, 21))["outcome"],
+                         "IN CORSO")
+        # domenica 20/12, lunedì non ancora arrivato e nessun dato: ancora in corso, non "senza prezzo"
+        self.assertEqual(horizon.next_day_verdict("LONG", 4000.0, signal_at, [], date(2026, 12, 20))["outcome"],
+                         "IN CORSO")
+        # lunedì passato e nessun dato: senza prezzo
+        self.assertEqual(horizon.next_day_verdict("LONG", 4000.0, signal_at, [], date(2026, 12, 22))["outcome"],
+                         horizon.SENZA_PREZZO)
+
     def test_event_label(self):
         self.assertEqual(horizon.event_label("EIA:WPSR:2026-12-16", datetime(2026, 12, 16, tzinfo=timezone.utc)),
                          "EIA WPSR 16/12")

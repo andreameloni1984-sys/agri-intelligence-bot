@@ -65,29 +65,72 @@ def event_label(event_id, when):
     return f"{name} {when:%d/%m}"
 
 
+def _next_weekday(day):
+    following = day + timedelta(days=1)
+    while following.weekday() >= 5:   # sabato e domenica non hanno chiusura
+        following += timedelta(days=1)
+    return following
+
+
+def next_day_verdict(direction, reference, signal_at, closes, today):
+    """Chiusura del giorno di borsa successivo al segnale, solo se è già conclusa (prima di oggi)."""
+    if reference is None:
+        return {"outcome": SENZA_PREZZO}
+    following = sorted((day, close) for day, close in closes if day > signal_at.date())
+    if not following:
+        # il giorno dopo non è ancora arrivato, oppure il dato non c'è ancora
+        return {"outcome": "IN CORSO" if _next_weekday(signal_at.date()) >= today else SENZA_PREZZO}
+    day, close = following[0]
+    if day >= today:   # la barra di oggi non è ancora chiusa
+        return {"outcome": "IN CORSO"}
+    move = (close - reference) * (1 if direction == "LONG" else -1)
+    outcome = "CORRETTA" if move > 0 else "ERRATA" if move < 0 else "INCERTA"
+    return {"outcome": outcome, "prezzo": close, "giorno": day.isoformat()}
+
+
+def _closes_for(rows, fetch, back_days, forward_days):
+    """Chiusure giornaliere per ogni asset dei segnali; un errore lascia la lista vuota."""
+    closes_by_asset = {}
+    for asset in {row["asset"] for row in rows}:
+        closes = []
+        symbol = SYMBOLS.get(asset)
+        if symbol:
+            whens = [row["when"] for row in rows if row["asset"] == asset]
+            try:
+                closes = fetch(symbol, min(whens) - timedelta(days=back_days),
+                               max(whens) + timedelta(days=forward_days))
+            except Exception as exc:   # un dato mancante non deve bloccare il pagellino
+                logging.warning("[HORIZON] asset=%s error=%s", asset, type(exc).__name__)
+        closes_by_asset[asset] = closes
+    return closes_by_asset
+
+
+def _reference(row, closes):
+    """Prezzo del segnale; senza il prezzo a 1 minuto si usa la chiusura del giorno del segnale."""
+    if row["reference"] is not None:
+        return row["reference"]
+    same_day = [close for day, close in closes if day == row["when"].date()]
+    return same_day[0] if same_day else None
+
+
 def one_month_rows(entries, now, fetch=daily_closes, window_days=7):
     """Segnali di 30–37 giorni fa, ognuno con l'esito a un mese."""
     latest = now - timedelta(days=HORIZON_DAYS)
     earliest = latest - timedelta(days=window_days)
     due = [row for row in signal_rows(entries) if earliest <= row["when"] <= latest]
-    closes_by_asset = {}
-    for asset in {row["asset"] for row in due}:
-        closes = []
-        symbol = SYMBOLS.get(asset)
-        if symbol:
-            whens = [row["when"] for row in due if row["asset"] == asset]
-            try:
-                closes = fetch(symbol, min(whens) - timedelta(days=2),
-                               max(whens) + timedelta(days=HORIZON_DAYS + TOLERANCE_DAYS + 2))
-            except Exception as exc:   # un dato mancante non deve bloccare il pagellino
-                logging.warning("[HORIZON] asset=%s error=%s", asset, type(exc).__name__)
-        closes_by_asset[asset] = closes
+    closes_by_asset = _closes_for(due, fetch, 2, HORIZON_DAYS + TOLERANCE_DAYS + 2)
+    return [{**row, "mese": verdict(row["direction"], _reference(row, closes_by_asset.get(row["asset"], [])),
+                                    row["when"], closes_by_asset.get(row["asset"], []))}
+            for row in due]
+
+
+def week_rows(entries, now, fetch=daily_closes):
+    """Segnali degli ultimi 7 giorni, con l'esito del giorno dopo quando è già disponibile."""
+    rows = [row for row in signal_rows(entries) if now - row["when"] <= timedelta(days=7)]
+    closes_by_asset = _closes_for(rows, fetch, 2, 3)
     out = []
-    for row in due:
+    for row in rows:
         closes = closes_by_asset.get(row["asset"], [])
-        reference = row["reference"]
-        if reference is None:   # senza il prezzo a 1 minuto, si usa la chiusura del giorno del segnale
-            same_day = [close for day, close in closes if day == row["when"].date()]
-            reference = same_day[0] if same_day else None
-        out.append({**row, "mese": verdict(row["direction"], reference, row["when"], closes)})
+        out.append({**row, "giorno_dopo": next_day_verdict(row["direction"], _reference(row, closes),
+                                                           row["when"], closes, now.date())})
     return out
