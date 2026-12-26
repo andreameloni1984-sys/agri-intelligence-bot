@@ -62,8 +62,9 @@ def _esito_scommessa(esiti):
     return "INCERTA"
 
 
-def _conteggio(rows, esito_di):
-    """Conteggio per scommessa: stesso evento, stessa fase e stessa direzione contano una volta sola."""
+def _conta(rows, esito_di):
+    """Esiti per scommessa: stesso evento, stessa fase e stessa direzione contano una volta sola.
+    Gli asset in osservazione restano fuori. None se non c'è nessuna scommessa."""
     from .analysis import OBSERVED
     scommesse = {}
     for r in rows:
@@ -72,11 +73,30 @@ def _conteggio(rows, esito_di):
     if not scommesse:
         return None
     esiti = [_esito_scommessa(v) for v in scommesse.values()]
-    giuste, sbagliate, incerte = esiti.count("CORRETTA"), esiti.count("ERRATA"), esiti.count("INCERTA")
-    in_corso = esiti.count("IN CORSO")
-    senza = len(esiti) - giuste - sbagliate - incerte - in_corso
-    return (f"Totale senza osservazione, per scommessa: {giuste} giuste · {sbagliate} sbagliate · "
-            f"{incerte} incerte" + (f" · {in_corso} in corso" if in_corso else "") + f" · {senza} senza prezzo")
+    return {k: esiti.count(k) for k in ("CORRETTA", "ERRATA", "INCERTA", "IN CORSO", "SENZA PREZZO")}
+
+
+def _conteggio(rows, esito_di):
+    c = _conta(rows, esito_di)
+    if c is None:
+        return None
+    return (f"Totale senza osservazione, per scommessa: {c['CORRETTA']} giuste · {c['ERRATA']} sbagliate · "
+            f"{c['INCERTA']} incerte" + (f" · {c['IN CORSO']} in corso" if c["IN CORSO"] else "")
+            + f" · {c['SENZA PREZZO']} senza prezzo")
+
+
+def _scommesse_line(entries, now, phase):
+    """Direzione per scommessa sugli eventi già conclusi (fase 'published' o 'preliminary')."""
+    from .horizon import signal_rows
+    from .journal import POST_WINDOW
+    chiusi = [e for e in entries if datetime.fromisoformat(e["event_time"]) + POST_WINDOW <= now]
+    c = _conta([r for r in signal_rows(chiusi) if r["phase"] == phase], lambda r: r["outcome"])
+    giuste, sbagliate, incerte = (c["CORRETTA"], c["ERRATA"], c["INCERTA"]) if c else (0, 0, 0)
+    if not giuste + sbagliate + incerte:
+        return "nessun segnale valutato"
+    pct = 100 * giuste / (giuste + sbagliate) if giuste + sbagliate else None
+    return (f"{giuste} giuste · {sbagliate} sbagliate · {incerte} incerte"
+            + (f" ({pct:.0f}% delle direzioni nette)".replace(".", ",") if pct is not None else ""))
 
 
 def _sezione(rows, esito_di, vuoto, dopo_di=None):
@@ -100,16 +120,16 @@ def message(entries, now, fetch=None):
     lines = ["☭ КРАСНАЯ ЗВЕЗДА ★ — pagellino dati USA", "",
              f"📅 Questa settimana: {w['eventi_conclusi']} dati seguiti, {w['eventi_con_direzione_dopo_dato']} con una direzione dopo il dato, "
              f"{w['eventi_con_previsione_preliminare']} con una previsione",
-             f"• Direzione dopo 30-60 minuti (per asset): {_calls_line(w['dopo_dato'])}",
-             f"• Previsione prima del dato (per asset): {_calls_line(w['previsione_preliminare'])}"]
+             f"• Direzione dopo 30-60 minuti (per scommessa): {_scommesse_line(week, now, 'published')}",
+             f"• Previsione prima del dato (per scommessa): {_scommesse_line(week, now, 'preliminary')}"]
     lines += ["• " + line for line in _trades_lines(w["dopo_dato"])]
     btc = w["bitcoin_in_osservazione"]
     if btc["valutate"]:
         lines.append(f"• 🪙 Bitcoin in osservazione: {_calls_line(btc)}")
     lines += ["", f"📊 Da quando è attivo: {a['eventi_conclusi']} dati, {a['eventi_con_direzione_dopo_dato']} con direzione dopo il dato, "
               f"{a['eventi_con_previsione_preliminare']} con una previsione",
-              f"• Direzione (per asset): {_calls_line(a['dopo_dato'])}",
-              f"• Previsione prima del dato (per asset): {_calls_line(a['previsione_preliminare'])}"]
+              f"• Direzione (per scommessa): {_scommesse_line(entries, now, 'published')}",
+              f"• Previsione prima del dato (per scommessa): {_scommesse_line(entries, now, 'preliminary')}"]
     lines += ["• " + line for line in _trades_lines(a["dopo_dato"])]
     if a["bitcoin_in_osservazione"]["valutate"]:
         lines.append(f"• 🪙 Bitcoin in osservazione: {_calls_line(a['bitcoin_in_osservazione'])}")

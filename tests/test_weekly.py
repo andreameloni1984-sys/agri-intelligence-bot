@@ -6,17 +6,17 @@ from unittest.mock import patch
 
 from oracle import weekly
 
-ENTRY = {"event_time": "2026-12-03T13:30:00+00:00", "published": {
+ENTRY = {"event_id": "EIA:WPSR:2026-12-03", "event_time": "2026-12-03T13:30:00+00:00", "published": {
     "directions": {"Gold": "LONG", "Copper": "SHORT"}, "delivery": "delivered", "delay_s": 30,
-    "evaluation": {"Gold": {"outcome": "CORRETTA", "tp_sl": {"exit": "TP", "r": 2.0, "eur": 8.0}},
-                   "Copper": {"outcome": "ERRATA", "tp_sl": {"exit": "SL", "r": -1.0, "eur": -4.0}},
+    "evaluation": {"Gold": {"direction": "LONG", "outcome": "CORRETTA", "tp_sl": {"exit": "TP", "r": 2.0, "eur": 8.0}},
+                   "Copper": {"direction": "SHORT", "outcome": "ERRATA", "tp_sl": {"exit": "SL", "r": -1.0, "eur": -4.0}},
                    "Bitcoin": {"outcome": "CORRETTA"}}}}
 FRI = datetime(2026, 12, 4, 20, 30, tzinfo=timezone.utc)
 
 
 class WeeklyTests(unittest.TestCase):
     def test_message(self):
-        text = weekly.message([ENTRY], FRI)
+        text = weekly.message([ENTRY], FRI, fetch=lambda symbol, start, end: [])
         self.assertIn("☭ КРАСНАЯ ЗВЕЗДА ★ — pagellino", text)
         self.assertIn("1 giuste · 1 sbagliate", text)
         self.assertIn("✅ 1 take profit · ❌ 1 stop", text)
@@ -87,8 +87,22 @@ class WeeklyTests(unittest.TestCase):
         now = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)   # 25/12 festivo, primo dato utile lunedì 28
         text = weekly.message([entry], now, fetch=lambda symbol, start, end: [(date(2026, 12, 24), 4050.0)])
         self.assertIn("DOL CLAIMS 25/11 · dopo il dato · Gold SHORT → ⏳ in corso", text)
-        self.assertIn("Previsione prima del dato (per asset): nessun segnale valutato", text)
+        self.assertIn("Previsione prima del dato (per scommessa): nessun segnale valutato", text)
         self.assertIn("1 in corso", text)
+
+    def test_riepilogo_per_scommessa(self):
+        def item(assets):   # assets: {asset: (direzione, esito)}
+            evaluation = {a: {"direction": d, "outcome": o, "prices": {"signal": 50.0}} for a, (d, o) in assets.items()}
+            return {"directions": {a: d for a, (d, _) in assets.items()}, "delivery": "delivered", "delay_s": 30,
+                    "evaluation": evaluation}
+        # due asset sullo stesso evento e stessa direzione: in parità, una sola scommessa incerta
+        entry = {"event_id": "EIA:WPSR:2026-12-18", "event_time": "2026-12-18T13:30:00+00:00",
+                 "preliminary": item({"WTI": ("SHORT", "ERRATA"), "Brent": ("SHORT", "CORRETTA")}),
+                 "published": item({"Gold": ("LONG", "ERRATA")})}
+        now = datetime(2026, 12, 20, 20, 30, tzinfo=timezone.utc)
+        text = weekly.message([entry], now, fetch=lambda symbol, start, end: [])
+        self.assertIn("Previsione prima del dato (per scommessa): 0 giuste · 0 sbagliate · 1 incerte", text)
+        self.assertIn("Direzione dopo 30-60 minuti (per scommessa): 0 giuste · 1 sbagliate · 0 incerte (0% delle direzioni nette)", text)
 
     def test_scommessa_conta_una_volta_sola(self):
         rows = [
