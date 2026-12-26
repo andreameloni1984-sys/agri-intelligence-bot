@@ -32,6 +32,17 @@ class HorizonTests(unittest.TestCase):
         tardi = [(A_UN_MESE + timedelta(days=horizon.TOLERANCE_DAYS + 1), 4100.0)]
         self.assertEqual(horizon.verdict("LONG", 4000.0, QUANDO, tardi)["outcome"], horizon.SENZA_PREZZO)
 
+    def test_verdict_in_corso_finche_il_dato_non_esce(self):
+        self.assertEqual(horizon.verdict("LONG", 4000.0, QUANDO, [], date(2026, 12, 15))["outcome"], "IN CORSO")
+        self.assertEqual(horizon.verdict("LONG", 4000.0, QUANDO, [], date(2026, 12, 20))["outcome"], "IN CORSO")
+        self.assertEqual(horizon.verdict("LONG", 4000.0, QUANDO, [], date(2026, 12, 21))["outcome"],
+                         horizon.SENZA_PREZZO)
+        # la barra del giorno target è ancora aperta
+        self.assertEqual(horizon.verdict("LONG", 4000.0, QUANDO, [(A_UN_MESE, 4100.0)], A_UN_MESE)["outcome"],
+                         "IN CORSO")
+        # senza `today` il comportamento resta quello di prima
+        self.assertEqual(horizon.verdict("LONG", 4000.0, QUANDO, [])["outcome"], horizon.SENZA_PREZZO)
+
     def test_one_month_rows_prende_solo_i_segnali_maturi(self):
         entries = [voce("EIA:WPSR:2026-11-15", "LONG", 4000.0),
                    voce("EIA:WPSR:2026-12-18", "LONG", 4000.0, when=datetime(2026, 12, 18, 13, 30, tzinfo=timezone.utc))]

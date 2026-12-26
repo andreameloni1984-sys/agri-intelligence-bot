@@ -51,14 +51,32 @@ def _riga(r, esito_key, dopo=None):
     return riga
 
 
+def _esito_scommessa(esiti):
+    """Esito di una scommessa su più asset: maggioranza tra i valutati; in parità è incerta."""
+    valutati = [e for e in esiti if e in {"CORRETTA", "ERRATA", "INCERTA"}]
+    if not valutati:
+        return "IN CORSO" if "IN CORSO" in esiti else "SENZA PREZZO"
+    giuste, sbagliate = valutati.count("CORRETTA"), valutati.count("ERRATA")
+    if giuste != sbagliate:
+        return "CORRETTA" if giuste > sbagliate else "ERRATA"
+    return "INCERTA"
+
+
 def _conteggio(rows, esito_di):
+    """Conteggio per scommessa: stesso evento, stessa fase e stessa direzione contano una volta sola."""
     from .analysis import OBSERVED
-    esiti = [esito_di(r) for r in rows if r["asset"] not in OBSERVED]
-    if not esiti:
+    scommesse = {}
+    for r in rows:
+        if r["asset"] not in OBSERVED:
+            scommesse.setdefault((r["event_id"], r["phase"], r["direction"]), []).append(esito_di(r))
+    if not scommesse:
         return None
+    esiti = [_esito_scommessa(v) for v in scommesse.values()]
     giuste, sbagliate, incerte = esiti.count("CORRETTA"), esiti.count("ERRATA"), esiti.count("INCERTA")
-    return (f"Totale senza osservazione: {giuste} giuste · {sbagliate} sbagliate · {incerte} incerte · "
-            f"{len(esiti) - giuste - sbagliate - incerte} senza prezzo")
+    in_corso = esiti.count("IN CORSO")
+    senza = len(esiti) - giuste - sbagliate - incerte - in_corso
+    return (f"Totale senza osservazione, per scommessa: {giuste} giuste · {sbagliate} sbagliate · "
+            f"{incerte} incerte" + (f" · {in_corso} in corso" if in_corso else "") + f" · {senza} senza prezzo")
 
 
 def _sezione(rows, esito_di, vuoto, dopo_di=None):
@@ -80,14 +98,18 @@ def message(entries, now, fetch=None):
     week = [e for e in entries if now - datetime.fromisoformat(e["event_time"]) <= timedelta(days=7)]
     w, a = stats(week, now), stats(entries, now)
     lines = ["☭ КРАСНАЯ ЗВЕЗДА ★ — pagellino dati USA", "",
-             f"📅 Questa settimana: {w['eventi_conclusi']} dati seguiti, {w['eventi_con_direzione_dopo_dato']} con una direzione",
-             f"• Direzione dopo 30-60 minuti: {_calls_line(w['dopo_dato'])}"]
+             f"📅 Questa settimana: {w['eventi_conclusi']} dati seguiti, {w['eventi_con_direzione_dopo_dato']} con una direzione dopo il dato, "
+             f"{w['eventi_con_previsione_preliminare']} con una previsione",
+             f"• Direzione dopo 30-60 minuti (per asset): {_calls_line(w['dopo_dato'])}",
+             f"• Previsione prima del dato (per asset): {_calls_line(w['previsione_preliminare'])}"]
     lines += ["• " + line for line in _trades_lines(w["dopo_dato"])]
     btc = w["bitcoin_in_osservazione"]
     if btc["valutate"]:
         lines.append(f"• 🪙 Bitcoin in osservazione: {_calls_line(btc)}")
-    lines += ["", f"📊 Da quando è attivo: {a['eventi_conclusi']} dati, {a['eventi_con_direzione_dopo_dato']} con direzione",
-              f"• Direzione: {_calls_line(a['dopo_dato'])}"]
+    lines += ["", f"📊 Da quando è attivo: {a['eventi_conclusi']} dati, {a['eventi_con_direzione_dopo_dato']} con direzione dopo il dato, "
+              f"{a['eventi_con_previsione_preliminare']} con una previsione",
+              f"• Direzione (per asset): {_calls_line(a['dopo_dato'])}",
+              f"• Previsione prima del dato (per asset): {_calls_line(a['previsione_preliminare'])}"]
     lines += ["• " + line for line in _trades_lines(a["dopo_dato"])]
     if a["bitcoin_in_osservazione"]["valutate"]:
         lines.append(f"• 🪙 Bitcoin in osservazione: {_calls_line(a['bitcoin_in_osservazione'])}")
@@ -100,6 +122,7 @@ def message(entries, now, fetch=None):
     lines += _sezione(maturi, lambda r: r["mese"]["outcome"], "nessun segnale maturo questa settimana")
     lines += ["", "«Giusta» = prezzo dalla parte indicata sia dopo 30 sia dopo 60 minuti. "
               "Giorno dopo: chiusura del giorno di borsa successivo, se già conclusa. "
+              "Scommessa = stesso evento, stessa fase e stessa direzione: vale una volta sola, con l'esito di maggioranza tra gli asset. "
               "A un mese: chiusura giornaliera del primo giorno utile dopo 30 giorni, rispetto al prezzo del segnale. "
               "Servono almeno 30 segnali per un giudizio affidabile.", "PAPER ONLY"]
     return "\n".join(lines)

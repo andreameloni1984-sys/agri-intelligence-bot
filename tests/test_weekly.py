@@ -78,6 +78,30 @@ class WeeklyTests(unittest.TestCase):
         text = weekly.message([voce("SHORT")], now, fetch=fetch)
         self.assertIn("Gold SHORT → ✅ giusta · giorno dopo ❌ sbagliata", text)
 
+    def test_verdict_a_un_mese_in_corso_e_previsione_nel_riepilogo(self):
+        from datetime import date
+        entry = {"event_id": "DOL:CLAIMS:2026-11-25", "event_time": "2026-11-25T13:30:00+00:00",
+                 "published": {"directions": {"Gold": "SHORT"}, "delivery": "delivered", "delay_s": 30,
+                               "evaluation": {"Gold": {"direction": "SHORT", "outcome": "INCERTA",
+                                                       "prices": {"signal": 4000.0}}}}}
+        now = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)   # 25/12 festivo, primo dato utile lunedì 28
+        text = weekly.message([entry], now, fetch=lambda symbol, start, end: [(date(2026, 12, 24), 4050.0)])
+        self.assertIn("DOL CLAIMS 25/11 · dopo il dato · Gold SHORT → ⏳ in corso", text)
+        self.assertIn("Previsione prima del dato (per asset): nessun segnale valutato", text)
+        self.assertIn("1 in corso", text)
+
+    def test_scommessa_conta_una_volta_sola(self):
+        rows = [
+            {"event_id": "EIA:WPSR:2026-12-23", "phase": "preliminary", "asset": "WTI", "direction": "SHORT", "outcome": "INCERTA"},
+            {"event_id": "EIA:WPSR:2026-12-23", "phase": "preliminary", "asset": "Brent", "direction": "SHORT", "outcome": "CORRETTA"},
+            {"event_id": "EIA:WPSR:2026-12-23", "phase": "preliminary", "asset": "Gold", "direction": "SHORT", "outcome": "ERRATA"},
+            {"event_id": "BEA:PCE:2026-11", "phase": "published", "asset": "Gold", "direction": "LONG", "outcome": "CORRETTA"},
+            {"event_id": "BEA:PCE:2026-11", "phase": "published", "asset": "Bitcoin", "direction": "LONG", "outcome": "ERRATA"},
+        ]
+        # EIA SHORT: una giusta e una sbagliata, in parità -> incerta; BEA LONG: giusta; Bitcoin esclusa (osservazione)
+        self.assertEqual(weekly._conteggio(rows, lambda r: r["outcome"]),
+                         "Totale senza osservazione, per scommessa: 1 giuste · 0 sbagliate · 1 incerte · 0 senza prezzo")
+
     def test_due_friday_evening_once(self):
         self.assertTrue(weekly.due(FRI, None)[0])
         self.assertFalse(weekly.due(FRI, weekly.due(FRI, None)[1])[0])

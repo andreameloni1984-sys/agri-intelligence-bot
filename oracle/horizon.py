@@ -29,13 +29,22 @@ def daily_closes(symbol, start, end):
             if close is not None and close > 0]
 
 
-def verdict(direction, reference, signal_at, closes):
-    """La chiusura del primo giorno utile dopo 30 giorni è dalla parte indicata rispetto a `reference`?"""
+def verdict(direction, reference, signal_at, closes, today=None):
+    """La chiusura del primo giorno utile dopo 30 giorni è dalla parte indicata rispetto a `reference`?
+
+    Con `today` si distingue "il dato non è ancora uscito" (in corso) da "il dato manca" (senza prezzo)."""
     target = (signal_at + timedelta(days=HORIZON_DAYS)).date()
-    later = [(day, close) for day, close in closes if day >= target]
-    if reference is None or not later or (later[0][0] - target).days > TOLERANCE_DAYS:
+    later = sorted((day, close) for day, close in closes if day >= target)
+    if reference is None:
         return {"outcome": SENZA_PREZZO}
+    if not later:
+        ancora_nella_tolleranza = today is not None and today <= target + timedelta(days=TOLERANCE_DAYS)
+        return {"outcome": "IN CORSO" if ancora_nella_tolleranza else SENZA_PREZZO}
     day, close = later[0]
+    if (day - target).days > TOLERANCE_DAYS:
+        return {"outcome": SENZA_PREZZO}
+    if today is not None and day >= today:   # la barra di oggi non è ancora chiusa
+        return {"outcome": "IN CORSO"}
     move = (close - reference) * (1 if direction == "LONG" else -1)
     outcome = "CORRETTA" if move > 0 else "ERRATA" if move < 0 else "INCERTA"
     return {"outcome": outcome, "prezzo": close, "giorno": day.isoformat()}
@@ -120,7 +129,7 @@ def one_month_rows(entries, now, fetch=daily_closes, window_days=7):
     due = [row for row in signal_rows(entries) if earliest <= row["when"] <= latest]
     closes_by_asset = _closes_for(due, fetch, 2, HORIZON_DAYS + TOLERANCE_DAYS + 2)
     return [{**row, "mese": verdict(row["direction"], _reference(row, closes_by_asset.get(row["asset"], [])),
-                                    row["when"], closes_by_asset.get(row["asset"], []))}
+                                    row["when"], closes_by_asset.get(row["asset"], []), now.date())}
             for row in due]
 
 
