@@ -69,13 +69,15 @@ class FormatTests(unittest.TestCase):
                                        "valutate": 0, "corrette": 0, "errate": 0, "incerte": 0,
                                        "prezzi_mancanti": 0, "direzioni_corrette_pct": None},
         }
-        text = monthly.format_report("dicembre 2026", stats)
+        scommesse = {"dopo_dato": {"CORRETTA": 1, "ERRATA": 1, "INCERTA": 0, "IN CORSO": 0, "SENZA PREZZO": 0},
+                       "previsione": {"CORRETTA": 0, "ERRATA": 0, "INCERTA": 0, "IN CORSO": 0, "SENZA PREZZO": 0}}
+        text = monthly.format_report("dicembre 2026", stats, scommesse)
         self.assertIn("Stella Rossa, dicembre 2026", text)
         self.assertIn("Eventi conclusi: 2 (dato pubblicato: 100%).", text)
         self.assertIn("Corrette 1 su 2 (50%", text)
-        self.assertIn("Chiamate dopo il dato (una per asset): 2, di cui con esito 2.", text)
+        self.assertIn("Direzione dopo il dato, per scommessa: 2, di cui con esito 2.", text)
         self.assertIn("+0,50 R", text)
-        self.assertIn("Previsione preliminare: nessuna chiamata con esito.", text)
+        self.assertIn("Previsione preliminare: nessuna scommessa con esito.", text)
         self.assertIn("Campione piccolo", text)
 
     def test_empty_month_has_no_division_errors(self):
@@ -93,13 +95,27 @@ class FormatTests(unittest.TestCase):
                                        "valutate": 0, "corrette": 0, "errate": 0, "incerte": 0,
                                        "prezzi_mancanti": 0, "direzioni_corrette_pct": None},
         }
-        text = monthly.format_report("novembre 2026", empty_stats)
+        text = monthly.format_report("novembre 2026", empty_stats,
+                                     {"dopo_dato": {"CORRETTA": 0, "ERRATA": 0, "INCERTA": 0, "IN CORSO": 0, "SENZA PREZZO": 0}, "previsione": {"CORRETTA": 0, "ERRATA": 0, "INCERTA": 0, "IN CORSO": 0, "SENZA PREZZO": 0}})
         self.assertIn("dato pubblicato: n.d.", text)
         self.assertIn("Nessuna con esito", text)
         self.assertIn("Operazioni con stop e take profit: nessuna.", text)
 
 
 class BuildMessagesTests(unittest.TestCase):
+    def test_stesso_evento_e_stessa_direzione_contano_una_volta(self):
+        evaluation = {"Gold": {"direction": "LONG", "outcome": "CORRETTA", "prices": {"signal": 100.0}},
+                      "Platinum": {"direction": "LONG", "outcome": "ERRATA", "prices": {"signal": 100.0}}}
+        entries = [{"event_id": "EIA:WPSR:2026-12-09", "event_time": "2026-12-09T13:30:00+00:00",
+                    "published": {"directions": {"Gold": "LONG", "Platinum": "LONG"}, "delivery": "delivered",
+                                  "delay_s": 5, "evaluation": evaluation}}]
+        now = datetime(2027, 1, 2, tzinfo=timezone.utc)
+        text = monthly.build_messages(entries, 2026, 12, now)[0]
+        # due asset con esiti opposti sullo stesso evento: una sola scommessa, in parità -> incerta
+        self.assertIn("Direzione dopo il dato, per scommessa: 1, di cui con esito 0.", text)
+        self.assertIn("Nessuna con esito (incerte 1, senza prezzi 0).", text)
+        self.assertNotIn("una per asset", text)
+
     def test_monthly_message_counts_only_that_month(self):
         entries = [
             entry("2026-11-05T13:30:00+00:00", published={"directions": {"Oro": "LONG"}, "delivery": "delivered",
