@@ -239,6 +239,10 @@ def on_signal(event_id, directions, levels, now):
         return
     _log(now, "evento", evento=event_id, direzioni=directions, livelli=levels or {})
     if not levels:
+        # Senza livelli nessun ordine: lo scrive su Telegram, altrimenti il segnale sparisce in silenzio.
+        attesi = [a for a in ORDER if directions.get(a) in ("LONG", "SHORT")]
+        if attesi:
+            _say(f"evento {event_id}; nessun ordine: prezzi non disponibili per {', '.join(attesi)}")
         return
     client = _connect(cfg)
     ledger = refresh_ledger(client, now)
@@ -253,6 +257,7 @@ def on_signal(event_id, directions, levels, now):
             continue
         if asset not in levels:
             _log(now, "valutazione", evento=event_id, asset=asset, direzione=direction, esito="senza livelli")
+            lines.append(f"non eseguita: {asset}, prezzo non disponibile")
             continue
         chiave = f"{event_id}:{asset}"
         if chiave in eseguiti:

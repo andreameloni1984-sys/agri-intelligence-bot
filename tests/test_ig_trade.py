@@ -188,6 +188,26 @@ class OnSignalTests(_Base):
             ig_trade.on_signal("EVT3", {"Gold": "NEUTRAL"}, {}, NOW)
         self.assertEqual(client.opened, [])
 
+    def test_directional_signal_without_levels_is_reported_on_telegram(self):
+        client = FakeClient()
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}), \
+                patch("oracle.ig_trade._say") as say:
+            ig_trade.on_signal("EVT5", {"Gold": "LONG", "WTI": "SHORT"}, {}, NOW)
+        self.assertEqual(client.opened, [])
+        say.assert_called_once()
+        self.assertIn("nessun ordine", say.call_args[0][0])
+        self.assertIn("Gold, WTI", say.call_args[0][0])
+
+    def test_asset_without_levels_is_reported_and_the_others_still_trade(self):
+        client = FakeClient()
+        with patch("oracle.ig_trade._connect", return_value=client), \
+                patch("oracle.ig.config", return_value={}), \
+                patch("oracle.ig_trade._say") as say:
+            ig_trade.on_signal("EVT6", {"Gold": "LONG", "WTI": "SHORT"}, {"Gold": GOLD_LEVEL}, NOW)
+        self.assertEqual([b["epic"] for b in client.opened], ["CS.D.CFEGOLD.CEB.IP"])
+        self.assertIn("WTI, prezzo non disponibile", say.call_args[0][0])
+
     def test_same_event_is_never_opened_twice_even_after_the_position_closed(self):
         with patch("oracle.ig_trade._connect", return_value=FakeClient()), \
                 patch("oracle.ig.config", return_value={}):

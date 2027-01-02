@@ -89,13 +89,17 @@ def plan(directions, fetch=hourly_bars, fx=None):
     fx = fx if fx is not None else eurusd()
     out = {}
     for asset in wanted:
+        bars = []
         try:
-            level = plan_asset(asset, fetch(SYMBOLS[asset]), fx, account_eur, risk_pct)
+            bars = fetch(SYMBOLS[asset]) or []
+            level = plan_asset(asset, bars, fx, account_eur, risk_pct)
         except Exception as exc:
             logging.warning("[LEVELS] asset=%s error=%s", asset, type(exc).__name__)
             level = None
         if level:
             out[asset] = {k: round(v, 4) for k, v in level.items()}
+        else:
+            logging.warning("[LEVELS] asset=%s senza livelli, barre=%d", asset, len(bars))
     return out
 
 
